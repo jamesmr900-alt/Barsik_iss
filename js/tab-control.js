@@ -52,17 +52,21 @@
     return c[0].a;
   }
   function fromRows(rows) {
-    const rmap = new Map(), src = new Map();
+    const rmap = new Map(), src = new Map(), feeds = new Map();
     for (const r of rows) {
       const x = MT.get(r.a); if (!x || x.g === 'Voltum') continue;
       const k = MT.kind(x), f = MT.features(x), room = r.room || 'Помещение';
-      if (MT.cls(x) === 'source' || ['комплектующие', 'аксессуар', 'профиль', 'блок питания', 'контроллер', 'диммер', 'пульт', 'шлюз', 'датчик', 'шинопровод', 'драйвер', 'панель управления', 'реле', 'усилитель', 'конвертер'].includes(k)) continue;
+      // вводы питания трековой системы (коннектор / ввод питания, подвес или основание с вводом) — число линий для диммеров Flarity / Arity
+      if (!MT.lights(x) && /(ввод|коннектор)[а-яё]*\s+питани|подвод[а-яё]*\s+питани/i.test(x.n || '')) feeds.set(room + '|' + (x.c || ''), (feeds.get(room + '|' + (x.c || '')) || 0) + r.qty);
+      if (MT.cls(x) === 'source' || ['блок питания', 'контроллер', 'диммер', 'пульт', 'шлюз', 'датчик', 'драйвер', 'панель управления', 'реле', 'усилитель', 'конвертер'].includes(k)) continue;
       if (!rmap.has(room)) rmap.set(room, 'r' + (rmap.size + 1));
       const key = room + '|' + r.a; let s = src.get(key);
       if (!s) {
         s = { id: 's' + (src.size + 1), roomId: rmap.get(room), room, a: x.a, name: `${x.a} · ${(x.n || '').slice(0, 50)}`, units: 0, unitPower: '', current: '', driversPer: '', ledV: '', voltage: '', length: '', wpm: '', features: ['onoff', 'dim'], phaseDim: 'unknown', neutral: 'unknown', wet: MT.normFor(room).id === 'bath' ? 'yes' : 'no', trackLamp: 'led', multiCct: '' };
         const lum = E.LUMS[x.a];
-        if (k === 'лента') {
+        // не светится — «комплектующие»: шинопровод, крепления, заглушки, профиль, коннекторы, токопроводящая лента… — управление не подбирается
+        if (!MT.lights(x)) { s.kind = 'comp'; s.features = []; s.name = `${x.a} · ${(x.n || '').slice(0, 60)}`; }
+        else if (k === 'лента') {
           const m = f.mode || 'mono'; s.kind = m === 'MIX' ? 'strip_cct' : m === 'RGB' ? 'strip_rgb' : m === 'RGBW' ? 'strip_rgbw' : 'strip_mono';
           if (m === 'MIX') s.features = ['onoff', 'dim', 'cct']; if (m === 'RGB' || m === 'RGBW') s.features = ['onoff', 'dim', 'rgb'];
           s.wpm = x.w || ''; s.voltage = f.volt ? f.volt.lo : 24; if (E.STRIPS[x.a]) s.stripSku = x.a; s._reel = (x.l || 5000) / 1000;
@@ -92,22 +96,33 @@
     }
     rooms = [...rmap.entries()].map(([name, id]) => ({ id, name }));
     sources = [...src.values()];
+    for (const s of sources) if (s.kind === 'track24') s.lines = feeds.get(s.room + '|' + (s.system || '')) || 1;
+    sources.sort((a, b) => (a.kind === 'comp') - (b.kind === 'comp'));   // комплектующие — в конце таблицы
   }
   function drawSrc() {
     if (!sources.length) { $('#ctTab').innerHTML = '<tr><td class="mute">Нажмите «Взять из КП» — или сначала соберите КП на других вкладках.</td></tr>'; return; }
     let h = '<tr><th>Помещение</th><th>Источник</th><th>Тип</th><th class="num">Шт / м</th><th class="num">Вт на шт / Вт/м</th><th class="num">Ток, мА</th><th>Что регулировать</th></tr>';
+    let compHead = false;
     sources.forEach((s, i) => {
       const isStrip = s.kind.startsWith('strip_');
+      if (s.kind === 'comp') {
+        if (!compHead) { compHead = true; h += `<tr><td colspan="7" style="background:#f6f4ef"><b>Комплектующие</b> — не светятся (шинопроводы, крепления, заглушки, профили, коннекторы…): управление к ним не подбирается. Если позиция светится — смените тип.</td></tr>`; }
+        h += `<tr class="mute"><td>${esc(s.room)}</td><td>${MTUI.img(MT.get(s.a), 30)} ${esc(s.name)}</td>
+        <td><select data-i="${i}" data-f="kind">${Object.entries(E.KINDS).map(([k, v]) => `<option value="${k}"${k === s.kind ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></td>
+        <td class="num">${s.units}</td><td class="num">—</td><td class="num">—</td><td>—</td></tr>`;
+        return;
+      }
       h += `<tr><td>${esc(s.room)}</td><td>${MTUI.img(MT.get(s.a), 30)} ${esc(s.name)}</td>
         <td><select data-i="${i}" data-f="kind">${Object.entries(E.KINDS).map(([k, v]) => `<option value="${k}"${k === s.kind ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></td>
-        <td class="num"><input data-i="${i}" data-f="${isStrip ? 'length' : 'units'}" value="${isStrip ? s.length : s.units}" style="width:60px"></td>
+        <td class="num"><input data-i="${i}" data-f="${isStrip ? 'length' : 'units'}" value="${isStrip ? s.length : s.units}" style="width:60px">${s.kind === 'track24' ? `<div class="mute" style="font-size:11px">линий: <input data-i="${i}" data-f="lines" value="${s.lines || 1}" style="width:34px"></div>` : ''}</td>
         <td class="num"><input data-i="${i}" data-f="${isStrip ? 'wpm' : 'unitPower'}" value="${isStrip ? s.wpm : s.unitPower}" style="width:60px"></td>
         <td class="num">${isStrip ? '—' : `<input data-i="${i}" data-f="current" value="${s.current}" style="width:60px" placeholder="?">`}</td>
         <td>${FEAT.map(([k, t]) => `<label style="flex-direction:row;align-items:center;gap:3px;color:var(--ink);display:inline-flex;margin-right:6px"><input type="checkbox" data-i="${i}" data-feat="${k}" ${s.features.includes(k) ? 'checked' : ''} style="width:auto">${t}</label>`).join('')}</td></tr>`;
     });
     if (tracks.length) h += `<tr><td colspan="7" style="background:#f6f4ef"><b>Трековые системы в проекте</b> — светильники на них учтены выше строками «трек»: ${tracks.map(t => `${esc(t.room)}: ${esc(t.c.replace(/^Магнитная трековая система\s*/i, ''))}${t.m ? ' — шинопровод ' + +t.m.toFixed(1) + ' м' : ''}${t.n ? ', светильников ' + t.n : ''}`).join('; ')}${sources.some(s => s.analogs) ? '. Светильники Exility / Exility X при управлении DALI или ZigBee заменяются на управляемые аналоги (DD2 — DALI, DSZ — ZigBee).' : ''}</td></tr>`;
     $('#ctTab').innerHTML = h;
-    $('#ctTab').querySelectorAll('[data-f]').forEach(x => x.onchange = () => { sources[+x.dataset.i][x.dataset.f] = x.value; if (x.dataset.f === 'kind') drawSrc(); });
+    $('#ctTab').querySelectorAll('[data-f]').forEach(x => x.onchange = () => { const s = sources[+x.dataset.i]; s[x.dataset.f] = x.value;
+      if (x.dataset.f === 'kind') { if (x.value === 'comp') s.features = []; else if (!s.features.length) s.features = (E.KINDS[x.value].feats || ['onoff']).filter(f => f === 'onoff' || f === 'dim'); drawSrc(); } });
     $('#ctTab').querySelectorAll('[data-feat]').forEach(x => x.onchange = () => { const s = sources[+x.dataset.i]; s.features = ['onoff', ...FEAT.map(f => f[0]).filter(k => k === x.dataset.feat ? x.checked : s.features.includes(k))]; });
   }
   /* ---------- Вопросы для «не знаю протокол» ---------- */
@@ -174,7 +189,7 @@
     const list = qs(); if (qi >= list.length) return qFinish();
     const q = list[qi]; q.pre = '';
     // подсказка из КП: самая большая группа, есть ли «тёплый/холодный»
-    if (sources.length && q.id === 'group') { const g = sources.filter(x => !String(x.kind).startsWith('strip_')).sort((a, b) => b.units - a.units)[0];
+    if (sources.length && q.id === 'group') { const g = sources.filter(x => !String(x.kind).startsWith('strip_') && x.kind !== 'comp').sort((a, b) => b.units - a.units)[0];
       if (g) { q.pre = `По КП самая большая группа — ${g.units} шт. (${g.room}: ${g.a}).`; if (ans.group === undefined) ans.group = g.units > 64 ? 'l' : g.units > 10 ? 'm' : 's'; } }
     if (sources.length && q.id === 'color') { const c = sources.filter(x => x.features.includes('cct')).length, rg = sources.filter(x => x.features.includes('rgb')).length;
       if (c || rg) { q.pre = `В КП ${c ? 'с изменением оттенка белого — ' + c + ' поз.' : ''}${c && rg ? ', ' : ''}${rg ? 'цветных — ' + rg + ' поз.' : ''}`; if (ans.color === undefined) ans.color = rg ? 'rgb' : 'cct'; } }
@@ -216,7 +231,7 @@
       if (k === 'шинопровод') o.m += (+r.qty || 0) * ((x.l || 1000) / 1000); else o.n += +r.qty || 0; sys.set(key, o); });
     return [...sys.values()];
   }
-  $('#ctFromKp').onclick = () => { const rows = allRows(); fromRows(rows); tracks = trackSummary(rows); drawSrc(); $('#ctMsg').textContent = `Источников: ${sources.length} в ${rooms.length} помещениях${window.PROJECT && PROJECT.data ? ` (рабочий вариант «${PROJECT.data.variant}»)` : ' (из КП)'}.`; };
+  $('#ctFromKp').onclick = () => { const rows = allRows(); fromRows(rows); tracks = trackSummary(rows); drawSrc(); const nc = sources.filter(s => s.kind === 'comp').length; $('#ctMsg').textContent = `Источников света: ${sources.length - nc} в ${rooms.length} помещениях${nc ? `, комплектующих: ${nc} (без управления)` : ''}${window.PROJECT && PROJECT.data ? ` (рабочий вариант «${PROJECT.data.variant}»)` : ' (из КП)'}.`; };
   $('#ctProto').onchange = () => { const v = $('#ctProto').value; if (!v) { qOpen(); return; } ans = {}; rec = v; recWhy = 'выбран вручную'; cur = v; $('#ctRec').innerHTML = ''; if (sources.length) $('#ctGo').click(); };
   $('#ctAsk').onclick = () => { $('#ctProto').value = ''; qOpen(); };
   $('#ctQx').onclick = qClose; $('#ctQ').onclick = e => { if (e.target.id === 'ctQ') qClose(); };
@@ -284,6 +299,7 @@
     (eq.project || []).forEach(it => { t += itemRow(it, ''); });
     (eq.rooms || []).forEach(r => {
       (r.zones || []).forEach(z => { t += `<tr><td colspan="7" style="background:#f6f4ef"><b>${esc(r.name)}</b> · ${esc(z.name)} — ${esc(z.method || '')}${(z.pending || []).length ? ` <span class="mute">(${esc(z.pending.join(' '))})</span>` : ''}</td></tr>`;
+        if ((z.notes || []).length) t += `<tr><td></td><td colspan="6" class="mute" style="font-size:12px">${esc(z.notes.join(' '))}</td></tr>`;
         if ((z.items || []).some(it => /^Блок питания/.test(it.type || ''))) { zoneRoom[z.id] = r.name; zoneMan[z.id] = (z.items || []).some(it => it.managed); zoneVolt[z.id] = z.voltage || 24; }
         (z.items || []).forEach(it => { t += itemRow(it, r.name, { zone: z.id, volt: z.voltage || 24 }); });
         if ((z.variants || []).length) {

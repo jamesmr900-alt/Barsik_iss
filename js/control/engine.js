@@ -28,7 +28,9 @@
     // Parity и обычные светильники Radity: внешним диммером 48 В не управляются — только вкл/выкл до блока питания
     track48nd:   { cat: 'track', label: 'Система 48 В без диммирования (Parity, Radity)', v230: true, volt: 48, feats: ['onoff'] },
     // Basity, Axity, Radity Dim Smart: ШИМ-диммирование, оттенок белого — направлением тока; контроллеры MIX 48 В
-    cct48:       { cat: 'track', label: 'Система 48 В MIX (Basity, Axity, Radity Dim Smart)', volt: 48, feats: ['onoff', 'dim', 'cct'] }
+    cct48:       { cat: 'track', label: 'Система 48 В MIX (Basity, Axity, Radity Dim Smart)', volt: 48, feats: ['onoff', 'dim', 'cct'] },
+    // всё, что не светится (шинопроводы, крепления, заглушки, профили, коннекторы, токопроводящая лента…): управление не подбирается
+    comp:        { cat: 'comp',  label: 'Комплектующие — не светятся, управление не нужно', feats: [] }
   };
   const TITLES = { ZIGBEE: 'ZigBee', WIFI: 'Wi-Fi', DALI: 'DALI', TRIAC: 'TRIAC', RF: 'RF ШИМ', SWITCH: 'Обычный выключатель', SPI: 'SPI', BT: 'Bluetooth' };
   const SYSTEM = ['ZIGBEE', 'WIFI', 'DALI'];
@@ -56,7 +58,7 @@
     if (s && s.kind === 'track230' && s.trackLamp === 'lamp') return Object.assign({}, s, { kind: 'lamp', _label: 'Трековая система 230 В · светильники под лампу' });
     return s;
   }
-  const normP = p => Object.assign({}, p, { sources: (p.sources || []).map(norm) });
+  const normP = p => Object.assign({}, p, { sources: (p.sources || []).filter(s => s.kind !== 'comp').map(norm) });   // комплектующие в подбор не идут
 
   /* ---------- Возможности метода для одного источника ---------- */
   function capability(method, s, override) {
@@ -657,7 +659,7 @@
         else { zone.items.push(generic('Обычный настенный выключатель', 'Перед блоком питания 48 В.')); push(zone.items, psu(s)); }
         continue;
       }
-      if (s.kind === 'track24') zone.items.push(maytoniSystem('Например, магнитная трековая система Flarity 24 В', 'Система Maytoni. Шинопровод и светильники подбираются по каталогу системы; блок питания — ниже.'));
+      if (s.kind === 'track24' && !s.a) zone.items.push(maytoniSystem('Например, магнитная трековая система Flarity 24 В', 'Система Maytoni. Шинопровод и светильники подбираются по каталогу системы; блок питания — ниже.'));
       if (m === 'SWITCH') { zone.items.push(generic('Обычный настенный выключатель')); if (k.cv) push(zone.items, psu(s)); if (s.kind === 'track48') zone.items.push(plainType('Трековая система 48 В', 'Блок питания подбирается по выбранной системе.')); }
       if (m === 'TRIAC') {
         const panel = byLoad(KIT.triacPanel, null, zone.load, PHASE_K, 'зону');
@@ -720,6 +722,19 @@
         const dev = s.kind === 'track48' ? null : (zone.variants.length ? zone.variants[0].items[0] : zone.items[zone.items.length - 1]);
         dali.zones.push({ id: zone.id, roomId: room.id, name: zone.name, addr, track: s.kind === 'track48', dtype: dev && addr ? dev.type.replace(/ — заменяет штатный$/, '') + ((dev.skus || [])[0] ? ' ' + dev.skus[0] : '') : null });
       }
+    }
+    // Flarity / Arity (24 В): система управляется целиком — ШИМ-диммер 24 В после блока питания; на линию (свой ввод питания) — не больше одного диммера,
+    // один диммер может вести несколько линий, если хватает мощности
+    for (const s of (p.sources || [])) {
+      if (s.kind !== 'track24') continue;
+      const room = roomOf(s.roomId), zone = room.zones.find(z => z.id === s.id); if (!zone || !zone.methodKey || zone.methodKey === 'SWITCH') continue;
+      const lines = Math.max(1, Math.round(num(s.lines) || 1));
+      const isDim = i => i && !i.system && /^(Контроллер|Диммер|Источник напряжения 24 В)/.test(i.type);
+      const all = [...zone.items, ...zone.variants.flatMap(v => v.items)].filter(isDim);
+      let over = false;
+      for (const i of all) if ((i.qty || 1) > lines) { over = true; }
+      zone.notes.push('Flarity / Arity управляются целиком: ШИМ-диммер 24 В ставится после блока питания, все светильники линии регулируются вместе. Линий (вводов питания) в КП: ' + lines + '. На линию — не больше одного диммера; один диммер может вести несколько линий, если хватает мощности' + (lines > 1 ? ' (каналы одного контроллера — на разные линии).' : '.'));
+      if (over) zone.items.push(Object.assign(generic('Внимание'), { issue: 'Мощность светильников больше, чем тянет один диммер на линию: разделите систему на ' + Math.max(...all.map(i => i.qty || 1)) + ' линии со своими вводами питания (или уточните число вводов в КП).' }));
     }
     // Wi-Fi: упаковка зон помещения по каналам; панели и датчики по помещениям
     for (const room of rooms) {

@@ -9,7 +9,7 @@
 
   /* ---------------- Каталог ---------------- */
   let CAT = [], BY = {};
-  function setCatalog(list) { CAT = list; BY = {}; for (const x of list) BY[x.a.toUpperCase()] = x; return CAT.length; }
+  function setCatalog(list) { CAT = list; BY = {}; for (const x of list) { const k = x.a.toUpperCase(), o = BY[k]; if (!o || x.n || !o.n) BY[k] = x; } return CAT.length; }   // одинаковый артикул в разном регистре (LensD38-15 / LENSD38-15): берём запись с названием
   /** Добавить позиции другого каталога (например, ЭУИ Voltum) — для названий в КП; в подбор светильников не попадают. */
   function addItems(list) { for (const x of list) { const k = x.a.toUpperCase(); if (!BY[k]) BY[k] = x; } }
   async function loadCatalog(url) { const r = await fetch(url || 'data/catalog.json'); const n = setCatalog(await r.json());
@@ -70,6 +70,27 @@
     if (x.g === 'Voltega' || ['лампа', 'модуль'].includes(kind(x))) return 'source';
     if (x.g === 'Decor' || x.g === 'Outdoor' || x.g === 'Freya') return 'decor';
     return 'tech';
+  }
+
+  /** Светится ли изделие. Правило заказчика: всё, что не светится, — «комплектующие» (шинопроводы, крепления, заглушки, профили,
+   *  коннекторы, токопроводящая лента Parity, чаши, линзы, светофильтры…): к ним управление не подбирается. */
+  const NOLIGHT_RX = /комплектующ|готовая конструкция|^комплект |аксессуар|шинопровод|профил|заглушк|креплени|(?:^|[^а-яё])подвес(?:\s|$)|подвес тросов|тросов|коннектор|токопроводящ|чаша|линз|светофильтр|фильтр|рассеивател|экран|рамк|кронштейн|соединител|адаптер|кабел|провод(?!ник)|клипс|колпак|абажур|плафон|основани|корпус|насадк|отражател|шнур|стойк|штанг|удлинител|ввод питания|токоввод|декоративн[а-яё]* накладк|монтажн|торцев|поворотн|угол|уголок|держател|магнит(?![а-яё]* трек)/i;
+  const LIGHT_RX = /светильник|люстр|бра(?:[^а-яё]|$)|торшер|ламп|лент|неон|прожектор|подсветк|спот|модуль светодиод/i;
+  const LIGHT_KINDS = ['подвесной', 'потолочный', 'настенный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'лампа', 'модуль', 'уличный', 'неон', 'люстра', 'бра', 'торшер', 'линейный', 'прожектор', 'грунтовый', 'ландшафтный'];
+  function lights(x) {
+    if (!x) return false;
+    if (x.g === 'Voltum' || x.g === 'Control') return false;
+    const k = kind(x);
+    if (CONTROL_KINDS.includes(k)) return false;
+    const t = x.t || '', n = x.n || '', tn = t || n;
+    if (+x.lm > 0 && !/комплектующ|аксессуар|шинопровод|профил/i.test(t)) return true;
+    if (x.cap) return true;                                                                                    // патрон под лампу — светится
+    if (tn && NOLIGHT_RX.test(tn)) return false;
+    if (/токопроводящ/i.test(n)) return false;
+    if (['шинопровод', 'профиль', 'комплектующие', 'аксессуар'].includes(k)) return false;
+    if (+x.w > 0) return true;
+    if (tn && LIGHT_RX.test(tn)) return true;
+    return LIGHT_KINDS.includes(k) || /потолочно|неон|светодиодн/i.test(tn);                                                                            // в карточке нет ни типа, ни названия — по виду
   }
 
   /** Поиск по каталогу. q — слова (артикул, серия, тип, цвет…); f — фильтры. */
@@ -621,7 +642,7 @@
     return { zone, R, norm: nr, fixture: fx, profile: pr, cur, v1, alt };
   }
 
-  const MT = { loadMedia, mediaOf, mediaUrl, viaProxy, get media() { return MEDIA; }, get extra() { return EXTRA; }, addItems, parseIES, parsePhotometry, articleFromName, addPhotometry, setPhotometry, photometryFor, get photometry() { return PHOT; }, imgOf, detectKind, features, setCatalog, loadCatalog, get, search, kind, cls, inPrice, NORMS, normFor, beamCurve, parseLDT, normalize, zoneFlux, fwhm,
+  const MT = { loadMedia, mediaOf, mediaUrl, viaProxy, get media() { return MEDIA; }, get extra() { return EXTRA; }, addItems, parseIES, parsePhotometry, articleFromName, addPhotometry, setPhotometry, photometryFor, get photometry() { return PHOT; }, imgOf, detectKind, features, setCatalog, loadCatalog, get, search, kind, cls, lights, inPrice, NORMS, normFor, beamCurve, parseLDT, normalize, zoneFlux, fwhm,
     lorFor, beamFor, utilization, estimate, layout, pointGrid, falseColor, SOURCES, sourceList, pickSource, analogs, priceKP,
     kpToXlsx, kpFromSheet, fixtureProfile, checkZone, parseSpec, analogsBySpec, sheetToLines, get catalog() { return CAT; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = MT; else root.MT = MT;

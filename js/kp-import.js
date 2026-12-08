@@ -59,7 +59,11 @@
   /* ---------- Excel / CSV ---------- */
   function fromWorkbook(wb) {
     const mt = MT.kpFromSheet(XLSX, wb).filter(r => MT.get(r.a));
-    if (mt.length) return { rows: mt.map(r => ({ room: r.room || '', group: r.group || '', variant: 0, a: MT.get(r.a).a, code: r.a, text: MT.get(r.a).n, qty: r.qty })), format: 'Excel (артикул + кол-во)' };
+    // заголовок группы CRM «Помещение. Группа. Вариант N» (выгрузка КП Maytoni в Excel) — делим как в PDF
+    const split = r => { if (r.group) return { room: r.room || '', group: r.group, variant: 0 };
+      const m = String(r.room || '').match(/^(.+?)\.\s+(.+?)(?:\.?\s*Вариант\s*(\d+))?\.?$/i);
+      return m ? { room: m[1].trim(), group: m[2].trim(), variant: m[3] ? +m[3] : 0 } : { room: r.room || '', group: '', variant: 0 }; };
+    if (mt.length) return { rows: mt.map(r => Object.assign(split(r), { a: MT.get(r.a).a, code: r.a, text: MT.get(r.a).n, qty: r.qty })), format: 'Excel (артикул + кол-во)' };
     const rows = []; let title = '';
     for (const sn of wb.SheetNames) {
       const a = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
