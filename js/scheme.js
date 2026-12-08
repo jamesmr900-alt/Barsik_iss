@@ -464,8 +464,9 @@
       const hops = verts.filter(v => v.col === b.col && v.net !== b.net);
       const pts = [{ x: b.x0, y: b.y }, { x: b.x1, y: b.y }];
       const dash = b.kind === 'PE' ? ' stroke-dasharray="10 5"' : '';
-      wires += `<path d="${pathHops(pts, hops)}" fill="none" stroke="${b.col}" stroke-width="3"${dash}/>`;
-      if (b.kind === 'PE') wires += `<path d="${pathHops(pts, hops)}" fill="none" stroke="#f9d71c" stroke-width="1.4" stroke-dasharray="10 5" stroke-dashoffset="10"/>`;
+      const taps = parsed.filter(p => p.B.bus === b && p.pts).map(p => p.pts[p.pts.length - 1].x.toFixed(1)).join(',');   // для Visio: точки подключения отводов
+      wires += `<path data-bus="${esc(b.id)}" data-taps="${taps}" d="${pathHops(pts, hops)}" fill="none" stroke="${b.col}" stroke-width="3"${dash}/>`;
+      if (b.kind === 'PE') wires += `<path data-bus="${esc(b.id)}" data-overlay="1" d="${pathHops(pts, hops)}" fill="none" stroke="#f9d71c" stroke-width="1.4" stroke-dasharray="10 5" stroke-dashoffset="10"/>`;
       if (b.arrow) wires += `<path d="M${b.x1 - 16} ${b.y - 8}L${b.x1 + 2} ${b.y}L${b.x1 - 16} ${b.y + 8}" fill="none" stroke="${b.col}" stroke-width="3"/>`;
       segs.push({ x0: b.x0, y0: b.y, x1: b.x1, y1: b.y });
     });
@@ -473,10 +474,11 @@
       if (!p.pts) return;
       const hops = verts.filter(v => v.col === p.col && v.net !== p.net), d = pathHops(p.pts, hops);
       const dash = p.kind === 'PE' ? ' stroke-dasharray="10 5"' : p.w.dashed ? ' stroke-dasharray="7 5"' : '';
-      wires += `<path d="${d}" fill="none" stroke="${p.col}" stroke-width="${p.kind === 'eth' ? 3.5 : 2.4}" stroke-linejoin="round"${dash}/>`;
-      if (p.kind === 'PE') wires += `<path d="${d}" fill="none" stroke="#f9d71c" stroke-width="1.3" stroke-dasharray="10 5" stroke-dashoffset="10"/>`;
-      wires += `<circle cx="${p.pts[0].x}" cy="${p.pts[0].y}" r="2.8" fill="${p.col}"/>`;
-      const e = p.pts[p.pts.length - 1]; wires += p.tap ? `<circle cx="${e.x}" cy="${e.y}" r="4.5" fill="${p.B.bus.col}"/>` : `<circle cx="${e.x}" cy="${e.y}" r="2.8" fill="${p.col}"/>`;
+      const da = `data-a="${esc(p.A.o.id + '.' + p.A.t.id)}" data-b="${esc(p.B.bus ? 'bus:' + p.B.bus.id : p.B.o.id + '.' + p.B.t.id)}"`;   // для Visio: провод приклеен к клеммам
+      wires += `<path ${da} d="${d}" fill="none" stroke="${p.col}" stroke-width="${p.kind === 'eth' ? 3.5 : 2.4}" stroke-linejoin="round"${dash}/>`;
+      if (p.kind === 'PE') wires += `<path ${da} data-overlay="1" d="${d}" fill="none" stroke="#f9d71c" stroke-width="1.3" stroke-dasharray="10 5" stroke-dashoffset="10"/>`;
+      wires += `<circle data-dot="1" cx="${p.pts[0].x}" cy="${p.pts[0].y}" r="2.8" fill="${p.col}"/>`;
+      const e = p.pts[p.pts.length - 1]; wires += p.tap ? `<circle data-tap="${esc(p.B.bus.id)}" cx="${e.x}" cy="${e.y}" r="4.5" fill="${p.B.bus.col}"/>` : `<circle data-dot="1" cx="${e.x}" cy="${e.y}" r="2.8" fill="${p.col}"/>`;
       for (let i = 1; i < p.pts.length; i++) segs.push({ x0: Math.min(p.pts[i - 1].x, p.pts[i].x), y0: Math.min(p.pts[i - 1].y, p.pts[i].y), x1: Math.max(p.pts[i - 1].x, p.pts[i].x), y1: Math.max(p.pts[i - 1].y, p.pts[i].y) });
     });
     // подписи проводов и шин: жирные, с белой подложкой, без наложений на устройства, подписи и чужие провода
@@ -511,7 +513,7 @@
       const x0 = Math.min(...bb.map(b => b.x0)) - 40, y0 = Math.min(...bb.map(b => b.y0)) - 40, x1 = Math.max(...bb.map(b => b.x1)) + 40, y1 = Math.max(...bb.map(b => b.y1)) + 30;
       frames += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="${f.color || '#7b1fa2'}" stroke-width="1.8" stroke-dasharray="12 6" rx="6"/><text x="${x0 + 10}" y="${y0 + 22}" font-size="15" font-weight="bold" fill="${f.color || '#7b1fa2'}">${esc(f.title || '')}</text>`;
     });
-    let devG = devs.map(o => drawDevice(o) + deviceHead(o)).join('');
+    let devG = devs.map(o => `<g data-dev="${esc(o.id)}" data-box="${[o.x, o.y, o.w, o.h].map(v => (+v).toFixed(1)).join(',')}" data-terms="${esc(o.terms.map(t => { const q = termPos(o, t); return encodeURIComponent(t.id) + ':' + q.x.toFixed(1) + ':' + q.y.toFixed(1); }).join('|'))}">` + drawDevice(o) + deviceHead(o) + '</g>').join('');   // группа устройства с точками клемм — для Visio
     // примечания, итоги, легенда, штамп
     const W = Wd, stampH = 160;
     const noteLines = [...(sh.warnings || []).map(t => ['w', t]), ...(sh.notes || []).map(t => ['n', t])].flatMap(([k, t]) => wrap(t, 120).map((l, i) => [k, l, i]));

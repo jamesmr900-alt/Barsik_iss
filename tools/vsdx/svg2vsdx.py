@@ -64,6 +64,7 @@ class Page:
     def __init__(s, W, H, pw, ph):
         s.k = min((pw - 0.4) / W, (ph - 0.4) / H); s.ox = (pw - W * s.k) / 2; s.oy = (ph - H * s.k) / 2; s.pw, s.ph = pw, ph
         s.shapes = []; s.id = 0; s.rels = []
+        s.devs = {}; s.buses = {}; s.wires = []; s.wslot = None   # приклейка проводов: устройство → (id группы, {клемма: № точки}), шина → (id, [x отводов])
     def X(s, x): return s.ox + x * s.k
     def Y(s, y): return s.ph - (s.oy + y * s.k)
     def nid(s): s.id += 1; return s.id
@@ -190,10 +191,96 @@ def add_image(pg, el, root, media):
                      f"<Cell N='ImgOffsetX' V='0' F='ImgWidth*0'/><Cell N='ImgOffsetY' V='0' F='ImgHeight*0'/><Cell N='ImgWidth' V='{f(W)}' F='Width*1'/><Cell N='ImgHeight' V='{f(H)}' F='Height*1'/>"
                      f"<Cell N='LinePattern' V='0'/><Section N='Geometry' IX='0'><Cell N='NoFill' V='0'/><Cell N='NoLine' V='0'/><Cell N='NoShow' V='0'/><Cell N='NoSnap' V='0'/><Row T='RelMoveTo' IX='1'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row><Row T='RelLineTo' IX='2'><Cell N='X' V='1'/><Cell N='Y' V='0'/></Row><Row T='RelLineTo' IX='3'><Cell N='X' V='1'/><Cell N='Y' V='1'/></Row><Row T='RelLineTo' IX='4'><Cell N='X' V='0'/><Cell N='Y' V='1'/></Row><Row T='RelLineTo' IX='5'><Cell N='X' V='0'/><Cell N='Y' V='0'/></Row></Section><ForeignData ForeignType='Bitmap' CompressionType='{ 'PNG' if ext == 'png' else 'JPEG' }'><Rel r:id='{rid}'/></ForeignData></Shape>")
 
+def conn_rows(pg, segs, bx, by):
+    """строки геометрии провода в координатах от точки начала (дюймы)"""
+    g = []
+    for r in segs:
+        if r[0] == 'M': g.append(f"<Row T='MoveTo'><Cell N='X' V='{f(pg.X(r[1]) - bx)}'/><Cell N='Y' V='{f(pg.Y(r[2]) - by)}'/></Row>")
+        elif r[0] == 'L': g.append(f"<Row T='LineTo'><Cell N='X' V='{f(pg.X(r[1]) - bx)}'/><Cell N='Y' V='{f(pg.Y(r[2]) - by)}'/></Row>")
+        elif r[0] == 'A':
+            _, rad, large, sweep, ax, ay, ex, ey = r; c = math.hypot(ex - ax, ey - ay) / 2
+            sag = rad - math.sqrt(max(rad * rad - c * c, 0)) if not large else rad + math.sqrt(max(rad * rad - c * c, 0))
+            g.append(f"<Row T='ArcTo'><Cell N='X' V='{f(pg.X(ex) - bx)}'/><Cell N='Y' V='{f(pg.Y(ey) - by)}'/><Cell N='A' V='{f((-sag if sweep else sag) * pg.k)}'/></Row>")
+    return [r.replace('<Row T=', f"<Row IX='{i + 1}' T=", 1) for i, r in enumerate(g)]
+
+def glue_ref(pg, ref, x, y):
+    """«U1.OUT» / «bus:L» → (id фигуры, № точки подключения с 0) или None"""
+    if ref.startswith('bus:'):
+        b = pg.buses.get(ref[4:])
+        if not b: return None
+        sid, taps = b; k = min(range(len(taps)), key=lambda i: abs(taps[i] - x)) if taps else None
+        return (sid, k) if k is not None and abs(taps[k] - x) < 3 else None
+    dev, _, term = ref.partition('.')
+    d = pg.devs.get(dev)
+    if not d or term not in d[1]: return None
+    return d[0], d[1][term]
+
+def emit_wires(pg):
+    out, cx = [], []
+    for w in pg.wires:
+        segs, st, a, b = w['segs'], w['st'], w['a'], w['b']
+        (x0, y0), (x1, y1) = w['p0'], w['p1']
+        A, B = glue_ref(pg, a, x0, y0), glue_ref(pg, b, x1, y1)
+        bx, by, ex, ey = pg.X(x0), pg.Y(y0), pg.X(x1), pg.Y(y1); W, H = ex - bx, ey - by
+        lc, _ = line_cells(pg, st); sid = pg.nid()
+        cell = lambda n, v, ref: f"<Cell N='{n}' V='{f(v)}' F='PAR(PNT(Sheet.{ref[0]}!Connections.X{ref[1] + 1},Sheet.{ref[0]}!Connections.Y{ref[1] + 1}))'/>" if ref else f"<Cell N='{n}' V='{f(v)}'/>"
+        trig = (f"<Cell N='BegTrigger' V='2' F='_XFTRIGGER(Sheet.{A[0]}!EventXFMod)'/>" if A else '') + (f"<Cell N='EndTrigger' V='2' F='_XFTRIGGER(Sheet.{B[0]}!EventXFMod)'/>" if B else '')
+        out.append(f"<Shape ID='{sid}' NameU='Dynamic connector.{sid}' Name='Провод.{sid}' Type='Shape' LineStyle='7' FillStyle='7' TextStyle='7'>"
+                   f"<Cell N='PinX' V='{f((bx + ex) / 2)}' F='GUARD((BeginX+EndX)/2)'/><Cell N='PinY' V='{f((by + ey) / 2)}' F='GUARD((BeginY+EndY)/2)'/><Cell N='Width' V='{f(W)}' F='GUARD(EndX-BeginX)'/><Cell N='Height' V='{f(H)}' F='GUARD(EndY-BeginY)'/>"
+                   f"<Cell N='LocPinX' V='{f(W / 2)}' F='GUARD(Width*0.5)'/><Cell N='LocPinY' V='{f(H / 2)}' F='GUARD(Height*0.5)'/>"
+                   + cell('BeginX', bx, A) + cell('BeginY', by, A) + cell('EndX', ex, B) + cell('EndY', ey, B) + trig +
+                   f"<Cell N='ObjType' V='2'/><Cell N='GlueType' V='2'/><Cell N='DynFeedback' V='2'/><Cell N='NoAlignBox' V='1'/><Cell N='ShapeRouteStyle' V='1'/><Cell N='ConLineRouteExt' V='1'/><Cell N='ConFixedCode' V='1'/><Cell N='ConLineJumpCode' V='0'/>"
+                   f"{lc}<Cell N='LineCap' V='1'/><Section N='Geometry' IX='0'><Cell N='NoFill' V='1'/><Cell N='NoLine' V='0'/><Cell N='NoShow' V='0'/><Cell N='NoSnap' V='0'/>{''.join(conn_rows(pg, segs, bx, by))}</Section></Shape>")
+        if A: cx.append(f"<Connect FromSheet='{sid}' FromCell='BeginX' FromPart='9' ToSheet='{A[0]}' ToCell='Connections.X{A[1] + 1}' ToPart='{100 + A[1]}'/>")
+        if B: cx.append(f"<Connect FromSheet='{sid}' FromCell='EndX' FromPart='12' ToSheet='{B[0]}' ToCell='Connections.X{B[1] + 1}' ToPart='{100 + B[1]}'/>")
+    pg.cx = cx
+    return ''.join(out)
+
+def conn_section(rows):
+    return "<Section N='Connection'>" + ''.join(f"<Row IX='{i}'><Cell N='X' V='{f(x)}'/><Cell N='Y' V='{f(y)}'/><Cell N='DirX' V='0'/><Cell N='DirY' V='0'/><Cell N='Type' V='0'/><Cell N='AutoGen' V='0'/></Row>" for i, (x, y) in enumerate(rows)) + "</Section>"
+
 def walk(pg, el, st, root, media):
     tag = el.tag.replace(NS, '')
     st = style_of(el, st)
     if tag in ('defs', 'linearGradient', 'stop', 'title'): return
+    if el.get('data-dot'): return                                   # точки на клеммах — в Visio не нужны
+    if tag == 'path' and el.get('data-a'):                          # провод → соединительная линия, приклеенная к клеммам
+        segs = [x for x in parse_path(el.get('d', '')) if x[0] != 'Z']
+        if pg.wslot is None: pg.wslot = len(pg.shapes); pg.shapes.append('@@WIRES@@')
+        pts = [(x[1], x[2]) if x[0] in 'ML' else (x[6], x[7]) for x in segs]
+        pg.wires.append({'segs': segs, 'st': st, 'a': el.get('data-a'), 'b': el.get('data-b'), 'p0': pts[0], 'p1': pts[-1]}); return
+    if tag == 'path' and el.get('data-bus') and not el.get('data-overlay'):   # шина: линия с точками подключения отводов
+        n0 = len(pg.shapes); add_path(pg, el.get('d', ''), st)
+        if len(pg.shapes) > n0:
+            taps = [float(v) for v in (el.get('data-taps') or '').split(',') if v]
+            sh = pg.shapes[n0]; sid = int(re.search(r"ID='(\d+)'", sh).group(1))
+            px = float(re.search(r"N='PinX' V='([-\d.]+)'", sh).group(1)); py = float(re.search(r"N='PinY' V='([-\d.]+)'", sh).group(1))
+            w = float(re.search(r"N='Width' V='([-\d.]+)'", sh).group(1)); h = float(re.search(r"N='Height' V='([-\d.]+)'", sh).group(1))
+            yb = pg.Y(float(re.search(r'[\d.]+\s+([\d.]+)', el.get('d')).group(1)))
+            rows = [(pg.X(x) - (px - w / 2), yb - (py - h / 2)) for x in taps]
+            pg.shapes[n0] = sh.replace("<Section N='Geometry'", conn_section(rows) + "<Section N='Geometry'", 1)
+            pg.buses[el.get('data-bus')] = (sid, taps)
+        return
+    if tag == 'g' and el.get('data-dev'):                           # устройство → группа Visio с точками подключения клемм
+        n0 = len(pg.shapes)
+        for ch in list(el): walk(pg, ch, st, root, media)
+        kids = pg.shapes[n0:]; del pg.shapes[n0:]
+        if not kids: return
+        x, y, w, h = [float(v) for v in el.get('data-box').split(',')]
+        terms = [t.split(':') for t in (el.get('data-terms') or '').split('|') if t]
+        xs = [x, x + w] + [float(t[1]) for t in terms]; ys = [y, y + h] + [float(t[2]) for t in terms]
+        gx0, gy0 = pg.X(min(xs)), pg.Y(max(ys)); W, H = (max(xs) - min(xs)) * pg.k, (max(ys) - min(ys)) * pg.k
+        def shift(sh):
+            sh = re.sub(r"(<Cell N='PinX' V=')([-\d.]+)", lambda m: m.group(1) + f(float(m.group(2)) - gx0), sh, count=1)
+            return re.sub(r"(<Cell N='PinY' V=')([-\d.]+)", lambda m: m.group(1) + f(float(m.group(2)) - gy0), sh, count=1)
+        from urllib.parse import unquote
+        gid = pg.nid(); tmap = {unquote(t[0]): i for i, t in enumerate(terms)}
+        rows = [(pg.X(float(t[1])) - gx0, pg.Y(float(t[2])) - gy0) for t in terms]
+        pg.devs[el.get('data-dev')] = (gid, tmap)
+        pg.shapes.append(f"<Shape ID='{gid}' NameU='{q(el.get('data-dev'))}.{gid}' Name='{q(el.get('data-dev'))}' Type='Group' LineStyle='3' FillStyle='3' TextStyle='3'>"
+                         f"<Cell N='PinX' V='{f(gx0 + W / 2)}'/><Cell N='PinY' V='{f(gy0 + H / 2)}'/><Cell N='Width' V='{f(W)}'/><Cell N='Height' V='{f(H)}'/><Cell N='LocPinX' V='{f(W / 2)}' F='Width*0.5'/><Cell N='LocPinY' V='{f(H / 2)}' F='Height*0.5'/>"
+                         f"{conn_section(rows) if rows else ''}<Shapes>{''.join(shift(k) for k in kids)}</Shapes></Shape>")
+        return
     if tag == 'rect':
         x, y, w, h = [float(el.get(k, 0)) for k in ('x', 'y', 'width', 'height')]
         if w > 0 and h > 0: geom_shape(pg, [('M', x, y), ('L', x + w, y), ('L', x + w, y + h), ('L', x, y + h), ('L', x, y)], (x, y, x + w, y + h), st, True, 'Прямоугольник')
@@ -218,6 +305,8 @@ def build(out, svgs, base, page='A3', root='.', names=None, masters=True, window
         for ch in list(r):
             if ch.tag == NS + 'rect' and float(ch.get('width', 0)) >= vb[2] - 1 and float(ch.get('height', 0)) >= vb[3] - 1: continue
             walk(pg, ch, {'fill': '#000000'}, root, media)
+        if pg.wslot is not None: pg.shapes[pg.wslot] = emit_wires(pg)
+        else: pg.cx = []
         pages.append(pg)
     zin = zipfile.ZipFile(base)
     zout = zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED)
@@ -251,7 +340,7 @@ def build(out, svgs, base, page='A3', root='.', names=None, masters=True, window
         pxml.append(f"<Page ID='{i}' NameU='Page-{i + 1}' Name='{q(nm)}'><PageSheet LineStyle='0' FillStyle='0' TextStyle='0'><Cell N='PageWidth' V='{f(pg.pw)}'/><Cell N='PageHeight' V='{f(pg.ph)}'/>"
                     f"<Cell N='ShdwOffsetX' V='0.1181102362204724'/><Cell N='ShdwOffsetY' V='-0.1181102362204724'/><Cell N='PageScale' V='0.03937007874015748' U='MM'/><Cell N='DrawingScale' V='0.03937007874015748' U='MM'/><Cell N='DrawingSizeType' V='0'/><Cell N='DrawingScaleType' V='0'/><Cell N='InhibitSnap' V='0'/><Cell N='UIVisibility' V='0'/><Cell N='ShdwType' V='0'/><Cell N='DrawingResizeType' V='1'/><Cell N='PrintPageOrientation' V='{2 if pg.pw > pg.ph else 1}'/></PageSheet><Rel r:id='rId{i + 1}'/></Page>")
         prel.append(f'<Relationship Id="rId{i + 1}" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page{i + 1}.xml"/>')
-        rs, rc = (raw or {}).get(i, ('', ''))
+        rs, rc = (raw or {}).get(i, ('', '')); rc = ''.join(pg.cx) + rc
         zout.writestr(f'visio/pages/page{i + 1}.xml', f"<?xml version='1.0' encoding='utf-8' ?><PageContents {VNS}><Shapes>{''.join(pg.shapes)}{rs}</Shapes>{'<Connects>' + rc + '</Connects>' if rc else ''}</PageContents>")
         if pg.rels:
             zout.writestr(f'visio/pages/_rels/page{i + 1}.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
