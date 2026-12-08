@@ -1,3 +1,4 @@
+import os
 import asyncio, sys
 from playwright.async_api import async_playwright
 PDF=sys.argv[1]; PAGE=sys.argv[2]; OUT=sys.argv[3]
@@ -5,7 +6,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page(viewport={'width':1500,'height':1000})
         errs=[]; pg.on('pageerror', lambda e: errs.append(str(e)))
-        await pg.goto('http://localhost:8790/tools.html#drw'); await pg.wait_for_function('window.DRAWING && window.VOLTUM && VOLTUM.catalog', timeout=30000)
+        await pg.goto('http://localhost:'+os.environ.get('PORT','8790')+'/tools.html#drw'); await pg.wait_for_function('window.DRAWING && window.VOLTUM && VOLTUM.catalog', timeout=30000)
         await pg.evaluate("localStorage.setItem('maytoni_help_v1', JSON.stringify({off:true}))")
         await pg.set_input_files('#dPdf', PDF)
         await pg.wait_for_function("/Листов:|Не удалось/.test(document.querySelector('#dMsg').textContent)", timeout=300000)
@@ -15,7 +16,6 @@ async def main():
         print(await pg.inner_text('#dMsg'))
         print(await pg.evaluate("DRAWING.st.samples.map(s=>s.label+' q='+s.qty+' '+s.w+'x'+s.h+' vid='+s.vid+' frame='+(s.frame||''))"))
         print(await pg.evaluate("DRAWING.st.rooms.map(r=>r.name+' '+(r.x?'⌖':'-'))"))
-        import os
         await pg.evaluate(os.environ.get('CFG','0'))
         await pg.evaluate('SYM._dbgS=[]')
         await pg.click('#dFind')
@@ -24,7 +24,7 @@ async def main():
         print(await pg.evaluate("DRAWING.st.samples.map((s,i)=>s.label.slice(0,26)+': '+DRAWING.st.dets.filter(d=>d.ti===i).length+(s.qty!=null?'/'+s.qty:'')).join(' | ')"))
         print('dbgE', await pg.evaluate('JSON.stringify(SYM._dbgE)'))
         print('dbgS', await pg.evaluate('JSON.stringify(SYM._dbgS)'))
-        print('mf', await pg.evaluate('JSON.stringify([SYM._dbgMF, SYM._dbgM])')); print('dc', await pg.evaluate('JSON.stringify((SYM._dbgC||[]).filter(c=>(c[0]>1330&&c[0]<1480&&c[1]>1380&&c[1]<1520)||(c[0]>2080&&c[0]<2220&&c[1]>680&&c[1]<820)))')); print('dbg', await pg.evaluate('JSON.stringify([DRAWING.st.textDropped, DRAWING.st.mode, DRAWING.st.samples.map(s=>s._tf==null?null:+s._tf.toFixed(2))])'))
+        print('mf', await pg.evaluate('JSON.stringify([SYM._dbgMF, SYM._dbgML])')); print('cp', await pg.evaluate('JSON.stringify(SYM._dbgCP)')); print('cc', await pg.evaluate('JSON.stringify(SYM._dbgC||[])')); print('pre', await pg.evaluate('JSON.stringify(SYM._dbgPre||[])')); print('dets', await pg.evaluate('JSON.stringify(DRAWING.st.dets.map(d=>[Math.round(d.x),Math.round(d.y),d.ti,d.unsure?1:0]))')); print('vis', await pg.evaluate('JSON.stringify([SYM._dbgVis, SYM._dbgNb])')); print('th', await pg.evaluate('JSON.stringify((SYM._dbgTh||[]).slice(0,40))')); print('dc', await pg.evaluate('JSON.stringify((SYM._dbgC||[]).filter(c=>(c[0]>1330&&c[0]<1480&&c[1]>1380&&c[1]<1520)||(c[0]>2080&&c[0]<2220&&c[1]>680&&c[1]<820)))')); print('dbg', await pg.evaluate('JSON.stringify([DRAWING.st.textDropped, DRAWING.st.mode, DRAWING.st.samples.map(s=>s._tf==null?null:+s._tf.toFixed(2))])'))
         print('glyph', await pg.evaluate("JSON.stringify(DRAWING.st.samples.map(s=>{const g=SYM.glyphColor(DRAWING.st.rgb||SYM.rgbOf(DRAWING.st.cv),DRAWING.st.cv.width,s.bb);return g&&[g.c,g.inner,g.bb.w,g.bb.h]}))"))
         print('byc', await pg.evaluate("JSON.stringify(DRAWING.st.dets.slice(0,5).map(d=>[d.byColor,d.grp]))"))
         print('size', await pg.evaluate("DRAWING.st.symSize"), await pg.evaluate("DRAWING.st.samples.map(s=>{const f=SYM.fillOf(DRAWING.st.rgb,DRAWING.st.cv.width,s.bb);return f?f.col.map(v=>Math.round((1-v)*255)).join(',')+' '+f.fb.w+'x'+f.fb.h:'-'})"))

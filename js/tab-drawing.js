@@ -899,7 +899,7 @@
     if (st.ink) for (let i = 0; i < auto.length; i++) for (let j = i + 1; j < auto.length; j++) { const a = auto[i], b = auto[j]; if (!a.mod || !b.mod) continue;
       const S = Math.max(a.w, a.h), ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2, dx = bx - ax, dy = by - ay;
       const hor = Math.abs(dy) < S * 0.3 && Math.abs(Math.abs(dx) - 2 * S * 0.93) < S * 0.25, ver = Math.abs(dx) < S * 0.3 && Math.abs(Math.abs(dy) - 2 * S * 0.93) < S * 0.25; if (!hor && !ver) continue;
-      const m = { x: (ax + bx) / 2 - a.w / 2, y: (ay + by) / 2 - a.h / 2, w: a.w, h: a.h, mod: true, virt: true }; if (auto.some(d => Math.abs(d.x - m.x) < S * 0.4 && Math.abs(d.y - m.y) < S * 0.4) || virt.some(d => Math.abs(d.x - m.x) < 3 && Math.abs(d.y - m.y) < 3)) continue;
+      const m = { x: (ax + bx) / 2 - a.w / 2, y: (ay + by) / 2 - a.h / 2, w: a.w, h: a.h, mod: true, virt: true, sm: a.sm && b.sm ? 1 : undefined }; if (auto.some(d => Math.abs(d.x - m.x) < S * 0.4 && Math.abs(d.y - m.y) < S * 0.4) || virt.some(d => Math.abs(d.x - m.x) < 3 && Math.abs(d.y - m.y) < 3)) continue;
       // у ячейки должен быть контур модуля
       let n = 0, k = 0; const on = (x, y) => (st.ink.g[Math.round(y) * st.ink.w + Math.round(x)] || 0) > 0.2;
       for (let t = 0; t <= 1; t += 0.1) { n += 4; k += on(m.x + t * m.w, m.y + 1) || on(m.x + t * m.w, m.y + 2); k += on(m.x + t * m.w, m.y + m.h - 2) || on(m.x + t * m.w, m.y + m.h - 1); k += on(m.x + 1, m.y + t * m.h) || on(m.x + 2, m.y + t * m.h); k += on(m.x + m.w - 2, m.y + t * m.h) || on(m.x + m.w - 1, m.y + t * m.h); }

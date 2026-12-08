@@ -56,7 +56,9 @@
   /** Строки таблицы обозначений: подпись (и количество, если есть) + место значка слева от подписи. */
   S.legendRows = (items, W) => {
     const lines = S.linesOf(items), rows = [], stops = [];
-    const head = items.find(i => /экспликац[а-я]*\s+механизм|спецификаци[а-я]*\s+розет/i.test(i.s)) || items.find(i => /экспликац[а-я]*\s+светильник|ведомост[а-я]*\s+(светильник|по\s+электрик|осветит)|спецификаци[а-я]*\s+(светильник|осветит)/i.test(i.s)) || items.find(i => /условные\s+обозначени/i.test(i.s));
+    // «Условные обозначения» на листе бывает несколько (электроприборов + общие: номер помещения, размеры) — берём ту, под которой больше строк с типами изделий
+    const uoScore = h => items.filter(i => TYPE_RX.test(i.s) && i.y > h.y && i.y < h.y + h.h * 25 && Math.abs(i.x - h.x) < W * 0.2).length;
+    const head = items.find(i => /экспликац[а-я]*\s+механизм|спецификаци[а-я]*\s+розет/i.test(i.s)) || items.find(i => /экспликац[а-я]*\s+светильник|ведомост[а-я]*\s+(светильник|по\s+электрик|осветит)|спецификаци[а-я]*\s+(светильник|осветит)/i.test(i.s)) || items.filter(i => /условные\s+обозначени/i.test(i.s)).map(h => [h, uoScore(h)]).sort((a, b) => b[1] - a[1]).map(z => z[0])[0];
     const near = i => !head || (i.y > head.y - head.h && i.y < head.y + head.h * 8 && Math.abs(i.x - head.x) < W * 0.35);
     const uo = items.find(i => /^УО$/i.test(i.s) && near(i)) || items.find(i => /^(обознач|усл\.?(\s|$)|усл\.?\s*об|2d|символ|изображ|знак)/i.test(i.s) && i.s.length <= 16 && near(i));   // заголовок колонки, а не подпись «Обозначение группы светильников»
     const qh = items.find(i => /^(кол|коли)/i.test(i.s) && !/уч/i.test(i.s) && (!head || (i.y > head.y - head.h && i.y < head.y + head.h * 8))), rightLim = qh ? qh.x - 2 : 1e9;
@@ -77,7 +79,7 @@
         if (uo && uo.x > it.x + it.h) { left = uo.x - it.h * 1.2; right = uo.x + Math.max(uo.w, it.h * 3) + it.h * 1.2; }
         // продолжение подписи на следующих строках («300 ММ ОТ ЧИСТОГО ПОЛА») — та же позиция, другая высота / вид
         let yb = it.y;
-        for (let g = 0; g < 3; g++) { const nx = items.filter(o => o !== it && o.y > yb + it.h * 0.5 && o.y < yb + it.h * 1.9 && Math.abs(o.x - it.x) < it.h * 1.2 && (!qh || o.x < rightLim) && (!TYPE_RX.test(o.s) || /[+,]\s*$/.test(label) || /^[а-яё]/.test(o.s)) && !/^\d{1,4}$/.test(o.s)).sort((a, b) => a.y - b.y)[0];
+        for (let g = 0; g < 3; g++) { const nx = items.filter(o => o !== it && o.y > yb + it.h * 0.5 && o.y < yb + it.h * 1.9 && Math.abs(o.x - it.x) < it.h * 1.2 && (!qh || o.x < rightLim) && (!TYPE_RX.test(o.s) || /[+,]\s*$/.test(label) || /^[а-яё(]/.test(o.s)) && !/^\d{1,4}$/.test(o.s)).sort((a, b) => a.y - b.y)[0];
           if (!nx) break; const same = items.filter(o => Math.abs(o.y - nx.y) < it.h * 0.35 && o.x >= nx.x && o.x < (qh ? rightLim : nx.x + W * 0.2) && !/^\d{1,4}$/.test(o.s)).sort((a, b) => a.x - b.x);
           { const keep = []; for (const o of same) { const pr = keep[keep.length - 1]; if (pr && o.x - (pr.x + (pr.w || pr.s.length * pr.h * 0.5)) > it.h * 1.6) break; keep.push(o); } label += ' ' + keep.map(o => o.s).join(' '); }   // соседняя таблица (экспликация помещений) на той же строке — не продолжение
           yb = nx.y; }
@@ -293,7 +295,7 @@
     for (let i = 0; i < dets.length; i++) for (let j = i + 1; j < dets.length; j++) {
       const a = dets[i], b = dets[j], s = Math.max(a.w, a.h, b.w, b.h);
       const ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2;
-      const gap = a.mod && b.mod ? 0.5 : 0.25;   // модули в общей рамке стоят с зазором
+      const gap = a.sm && b.sm ? 0.08 : a.mod && b.mod ? 0.5 : 0.25;   // модули в общей рамке стоят с зазором; мелкие белые модули — вплотную (общая сторона), соседняя рамка уже через 3–4 px
       const horiz = Math.abs(ay - by) < s * 0.3 && Math.abs(ax - bx) < (a.w + b.w) / 2 + s * gap;
       const vert = Math.abs(ax - bx) < s * 0.3 && Math.abs(ay - by) < (a.h + b.h) / 2 + s * gap;
       if (horiz || vert) p[f(i)] = f(j);
@@ -308,15 +310,20 @@
      5) тип внутри цвета — по рисунку внутри значка (сравнение в нормированной сетке 24×24, 4 поворота). */
   S.rgbOf = cv => cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
   const N = 24;
-  function desc(get, x0, y0, w, h) {   // внутренняя часть значка в сетке N×N (без рамки), нормированная
-    const v = new Float32Array((N - 6) * (N - 6)); let k = 0, m = 0;
+  function desc(get, x0, y0, w, h, masked) {   // внутренняя часть значка в сетке N×N (без рамки), нормированная; masked(x, y) — пиксель закрыт (чёрная точка выноски)
+    const v = new Float32Array((N - 6) * (N - 6)), mk = masked ? new Uint8Array(v.length) : null; let k = 0, m = 0;
     for (let j = 3; j < N - 3; j++) for (let i = 3; i < N - 3; i++) {
-      const sx0 = x0 + i * w / N, sy0 = y0 + j * h / N, sx1 = x0 + (i + 1) * w / N, sy1 = y0 + (j + 1) * h / N; let s = 0, c = 0;
-      for (let y = Math.floor(sy0); y < Math.ceil(sy1); y++) for (let x = Math.floor(sx0); x < Math.ceil(sx1); x++) { s += get(x, y); c++; }
+      const sx0 = x0 + i * w / N, sy0 = y0 + j * h / N, sx1 = x0 + (i + 1) * w / N, sy1 = y0 + (j + 1) * h / N; let s = 0, c = 0, mc = 0;
+      for (let y = Math.floor(sy0); y < Math.ceil(sy1); y++) for (let x = Math.floor(sx0); x < Math.ceil(sx1); x++) { s += get(x, y); c++; if (masked && masked(x, y)) mc++; }
+      if (mk && c && mc > c * 0.3) mk[k] = 1;
       v[k] = c ? s / c : 0; m += v[k]; k++; }
     m /= v.length; let n = 0, sd = 0; for (let i = 0; i < v.length; i++) { v[i] -= m; n += v[i] * v[i]; } sd = Math.sqrt(n / v.length); n = Math.sqrt(n);
-    if (n > 1e-6) for (let i = 0; i < v.length; i++) v[i] /= n; return { v, sd, m };
+    if (n > 1e-6) for (let i = 0; i < v.length; i++) v[i] /= n; return mk && mk.some(Boolean) ? { v, sd, m, mk } : { v, sd, m };
   }
+  /** Сходство с учётом закрытых клеток кандидата (b.mk): закрытые клетки выбрасываем из обоих векторов. */
+  function mdot(a, b) { if (!b.mk) { let s = 0; for (let i = 0; i < a.v.length; i++) s += a.v[i] * b.v[i]; return s; }
+    let ma = 0, mb = 0, n = 0; for (let i = 0; i < a.v.length; i++) if (!b.mk[i]) { ma += a.v[i]; mb += b.v[i]; n++; } if (n < a.v.length * 0.4) return 0; ma /= n; mb /= n;
+    let s = 0, na = 0, nb = 0; for (let i = 0; i < a.v.length; i++) if (!b.mk[i]) { const p = a.v[i] - ma, q = b.v[i] - mb; s += p * q; na += p * p; nb += q * q; } return na > 1e-9 && nb > 1e-9 ? s / Math.sqrt(na * nb) : 0; }
   function rotDesc(d, r) { if (!r) return d; const M = N - 6, o = new Float32Array(d.v.length); for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) { let nx = x, ny = y; for (let q = 0; q < r; q++) { const t = nx; nx = M - 1 - ny; ny = t; } o[ny * M + nx] = d.v[y * M + x]; } return { v: o, sd: d.sd, m: d.m }; }
   /** Цвет заливки образца (в «чернилах» 0..1 по каналам) и рамка залитой части. */
   /** «Плашки»: значок — маленький квадрат со светлой цветной заливкой и цветным рисунком внутри (кружок, квадратик); на плане в 2–3 раза мельче легенды,
@@ -568,14 +575,23 @@
       .sort((p, q) => (q.x1 - q.x0) - (p.x1 - p.x0))[0];
     return sq ? { x: sq.x0 - 1, y: sq.y0 - 1, w: sq.x1 - sq.x0 + 3, h: sq.y1 - sq.y0 + 3 } : null;
   };
-  function modDesc(ink, rgb, W, b) {   // рисунок внутри модуля (без контура) + цвет заливки
+  function modDesc(ink, rgb, W, b, noBlack) {   // рисунок внутри модуля (без контура) + цвет заливки; noBlack — чёрные точки выносок поверх модуля не рисунок
     const sw = b.x1 - b.x0 + 1, sh = b.y1 - b.y0 + 1; let mx = Math.max(2, Math.round(sw * 0.12)), my = Math.max(2, Math.round(sh * 0.12)), ins = false;
     // внутренний контур (модуль в своей рамке, жирная обводка другого цвета механизма): линии у края — не рисунок, отступить за них (до 28 %)
     if (!S.cfg.noInset) { const lineX = x => { let n = 0; for (let y = b.y0 + my; y <= b.y1 - my; y++) n += (ink.g[y * ink.w + x] || 0) > 0.5; return n > (sh - 2 * my) * 0.6; },
         lineY = y => { let n = 0; for (let x = b.x0 + mx; x <= b.x1 - mx; x++) n += (ink.g[y * ink.w + x] || 0) > 0.5; return n > (sw - 2 * mx) * 0.6; };
       let ax = mx, ay = my; while (ax < sw * 0.28 && (lineX(b.x0 + ax) || lineX(b.x1 - ax))) ax++; while (ay < sh * 0.28 && (lineY(b.y0 + ay) || lineY(b.y1 - ay))) ay++;
       if (ax > mx) ax++; if (ay > my) ay++; ins = ax > mx + 1 && ay > my + 1; mx = Math.min(ax, Math.round(sw * 0.3)); my = Math.min(ay, Math.round(sh * 0.3)); }
-    const d = desc((x, y) => ink.g[y * ink.w + x] || 0, b.x0 + mx, b.y0 + my, sw - 2 * mx, sh - 2 * my);
+    const blk0 = (x, y) => { const k = (y * W + x) * 4; return rgb[k] < 100 && rgb[k + 1] < 100 && rgb[k + 2] < 100; };
+    // сквозная линия (размерная, выноска, провод): идёт через весь модуль и продолжается снаружи сверху и снизу (слева и справа) — не рисунок
+    const thX = new Set(), thY = new Set();
+    if (noBlack) { const I = (x, y) => (ink.g[y * ink.w + x] || 0) > 0.3, out = 8;
+      for (let x = Math.round(b.x0 + sw * 0.25); x <= b.x1 - sw * 0.25; x++) { let a = 0, n = 0; for (let y = b.y0 - out; y < b.y0 - 2; y++) { n++; a += I(x, y) || I(x - 1, y) || I(x + 1, y); } let c = 0, m = 0; for (let y = b.y1 + 3; y <= b.y1 + out; y++) { m++; c += I(x, y) || I(x - 1, y) || I(x + 1, y); } let d = 0, k = 0; for (let y = b.y0 + 2; y <= b.y1 - 2; y++) { k++; d += I(x, y); }
+        if (a >= n - 1 && c >= m - 1 && d >= k * 0.85) for (let e = -1; e <= 1; e++) thX.add(x + e); }
+      for (let y = Math.round(b.y0 + sh * 0.25); y <= b.y1 - sh * 0.25; y++) { let a = 0, n = 0; for (let x = b.x0 - out; x < b.x0 - 2; x++) { n++; a += I(x, y) || I(x, y - 1) || I(x, y + 1); } let c = 0, m = 0; for (let x = b.x1 + 3; x <= b.x1 + out; x++) { m++; c += I(x, y) || I(x, y - 1) || I(x, y + 1); } let d = 0, k = 0; for (let x = b.x0 + 2; x <= b.x1 - 2; x++) { k++; d += I(x, y); }
+        if (a >= n - 1 && c >= m - 1 && d >= k * 0.85) for (let e = -1; e <= 1; e++) thY.add(y + e); } }
+    const blk = (x, y) => { for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (blk0(x + i, y + j)) return true; const k = (y * W + x) * 4, mn = Math.min(rgb[k], rgb[k + 1], rgb[k + 2]), mxc = Math.max(rgb[k], rgb[k + 1], rgb[k + 2]); return mxc < 150 && mxc - mn < 40 || thX.has(x) || thY.has(y); };   // чёрная точка выноски с ореолом сглаживания
+    const d = desc(noBlack ? (x, y) => blk(x, y) ? 0 : ink.g[y * ink.w + x] || 0 : (x, y) => ink.g[y * ink.w + x] || 0, b.x0 + mx, b.y0 + my, sw - 2 * mx, sh - 2 * my, noBlack ? blk : null);
     const cs = [[], [], []]; for (let y = b.y0 + my; y <= b.y1 - my; y++) for (let x = b.x0 + mx; x <= b.x1 - mx; x++) { const k = (y * W + x) * 4; for (let q = 0; q < 3; q++) cs[q].push(rgb[k + q]); }
     const fill = cs.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] || 255; });
     return { d, fill, ins };
@@ -593,6 +609,15 @@
   }
   /** Модули ЭУИ на плане. Тонкие линии на плане бывают бледнее, чем в легенде (сглаживание) — если при обычном пороге модулей не набралось, ещё раз с низким. */
   /** Цвет контура модуля (по периметру): 'r' — красный, 'b' — синий, null — серый/чёрный или неясно. */
+  /** Доля большой окружности (кольцо розетки) внутри модуля: 0 — нет, 1 — сплошное кольцо. Чёрные точки выносок не считаем. */
+  const ringFeat = (ink, rgb, W, b) => { const s = Math.min(b.x1 - b.x0, b.y1 - b.y0), cx0 = (b.x0 + b.x1) / 2, cy0 = (b.y0 + b.y1) / 2, sh = Math.max(1, Math.round(s * 0.05)); let best = 0;
+    const on = (x, y) => { x = Math.round(x); y = Math.round(y); const k = (y * W + x) * 4; if (rgb[k] < 100 && rgb[k + 1] < 100 && rgb[k + 2] < 100) return -1; return (ink.g[y * ink.w + x] || 0) > 0.25 ? 1 : 0; };
+    for (let dy = -sh; dy <= sh; dy++) for (let dx = -sh; dx <= sh; dx++) for (const rr of [0.26, 0.3, 0.34, 0.38]) { const r = rr * s; let n = 0, h = 0;
+      for (let a = 0; a < 36; a++) { const ca = Math.cos(a * Math.PI / 18), sa = Math.sin(a * Math.PI / 18); let v = 0;
+        for (const e of [-1, 0, 1]) { const q = on(cx0 + dx + (r + e) * ca, cy0 + dy + (r + e) * sa); if (q === 1) { v = 1; break; } if (q === -1) v = -1; }
+        if (v >= 0) { n++; h += v; } }
+      if (n >= 18) best = Math.max(best, h / n); }
+    return best; };
   const ringCol = (rgb, W, b) => { let r = 0, bl = 0; const px = (x, y) => { const k = (y * W + x) * 4, R = rgb[k], B = rgb[k + 2]; if (R > B + 60 && R > 120) r++; else if (B > R + 60 && B > 120) bl++; };
     for (let d = 0; d <= 1; d++) { const x0 = b.x0 - d, x1 = b.x1 + d, y0 = b.y0 - d, y1 = b.y1 + d; for (let x = x0; x <= x1; x++) { px(x, y0); px(x, y1); } for (let y = y0 + 1; y < y1; y++) { px(x0, y); px(x1, y); } }
     return r >= 4 && r > bl * 1.5 ? 'r' : bl >= 4 && bl > r * 1.5 ? 'b' : null; };
@@ -600,15 +625,19 @@
     const r = findModulesAt(0.35, rgb, W, H, ink, samples, region, exclude, force); if (r.handled.length) return r;
     const r2 = findModulesAt(0.2, rgb, W, H, ink, samples, region, exclude, force); if (r2.handled.length) return r2;
     // модули на плане намного мельче легенды (в 2–3 раза): ищем квадраты любого размера, но только с цветной заливкой как у модулей легенды
-    const r3 = findModulesAt(0.35, rgb, W, H, ink, samples, region, exclude, force, true); return r3.handled.length ? r3 : r;
+    const r3 = findModulesAt(0.35, rgb, W, H, ink, samples, region, exclude, force, true); if (r3.handled.length) return r3;
+    // модули на плане мельче легенды, но без цветной заливки (белые модули в красном/синем контуре, офис 2026): те же «дырки», размеры ×0,55
+    if (!S.cfg.noSmallWhite) { const r4 = findModulesAt(0.2, rgb, W, H, ink, samples, region, exclude, force, false, 0.55); if (r4.handled.length) return r4; }
+    return r;
   };
-  function findModulesAt(thr, rgb, W, H, ink, samples, region, exclude, force, loose) {
-    const tps = samples.map((s, i) => { const m = S.moduleOf(ink, s.bb); if (!m) return null; const md = modDesc(ink, rgb, W, m); return { i, size: m.x1 - m.x0 + 1, d: md.d, fill: md.fill, cap: capOf(ink, m, s.bb.y), oc: ringCol(rgb, W, m), keys: /2|двух/.test(String(s.vid || '') + ' ' + String(s.label || '').toLowerCase()) ? 2 : /1|одно/.test(String(s.vid || '') + ' ' + String(s.label || '').toLowerCase()) ? 1 : 0 }; });
+  function findModulesAt(thr, rgb, W, H, ink, samples, region, exclude, force, loose, ksz) {
+    const tps = samples.map((s, i) => { const m = S.moduleOf(ink, s.bb); if (!m) return null; const md = modDesc(ink, rgb, W, m); return { i, size: m.x1 - m.x0 + 1, d: md.d, fill: md.fill, cap: capOf(ink, m, s.bb.y), oc: ringCol(rgb, W, m), rf: ringFeat(ink, rgb, W, m), keys: /2|двух/.test(String(s.vid || '') + ' ' + String(s.label || '').toLowerCase()) ? 2 : /1|одно/.test(String(s.vid || '') + ' ' + String(s.label || '').toLowerCase()) ? 1 : 0 }; });
     tps.forEach(t => { if (t) { t.vid = String(samples[t.i].vid || samples[t.i].label || t.i); t.man = !!samples[t.i].man; if (t.man) t.cap = 0; } });   // «шапка» над модулем — признак легенды; над модулем на плане — соседние значки
     const ok = tps.filter(Boolean); S._dbgM = { stage: 'tpl', ok: ok.length, sizes: ok.map(t => t.size) }; (S._dbgML = S._dbgML || []).push(S._dbgM); if (ok.length < (force ? 1 : 2)) return { found: [], handled: [] };
     const R = region || { x0: 0, y0: 0, x1: W, y1: H }, x0 = Math.max(1, Math.floor(R.x0)), y0 = Math.max(1, Math.floor(R.y0)), x1 = Math.min(W - 1, Math.ceil(R.x1)), y1 = Math.min(H - 1, Math.ceil(R.y1));
     const bin = new Uint8Array(ink.g.length); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) bin[y * W + x] = ink.g[y * W + x] > thr ? 1 : 0;
     let smin = Math.min(...ok.map(t => t.size)), smax = Math.max(...ok.map(t => t.size));
+    if (ksz) { smin *= ksz; smax *= ksz; }
     const tint = f => Math.min(...f) < 235 && Math.max(...f) - Math.min(...f) > 12;   // светлая цветная заливка модуля (голубая, розовая…)
     const fills = ok.filter(t => tint(t.fill)).map(t => t.fill);
     const legS = smin; if (loose) { if (fills.length < 2) return { found: [], handled: [] }; smax = smin * 0.7; smin = 7 / 0.6; }
@@ -622,16 +651,24 @@
     // модули, слитые с рамкой и выносками в одно целое, находим по «дыркам»: светлая внутренность модуля в тёмном контуре
     // (цветная заливка модуля — не контур: тёмным считаем только серое/чёрное); модуль из двух клавиш — две половинки рядом
     // мелкие модули (loose): красные точки проводов внутри синего модуля и синие провода у красного — не контур; два прохода
-    for (const cm of loose ? [0, 1, 2] : [0]) { const inv = new Uint8Array(ink.g.length);
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const k = (y * W + x) * 4, sat = Math.max(rgb[k], rgb[k + 1], rgb[k + 2]) - Math.min(rgb[k], rgb[k + 1], rgb[k + 2]), lum = 0.3 * rgb[k] + 0.59 * rgb[k + 1] + 0.11 * rgb[k + 2], red = rgb[k] > rgb[k + 2] + 60, blue = rgb[k + 2] > rgb[k] + 60; inv[y * W + x] = bin[y * W + x] && (sat < 45 || (loose && lum < 110)) && !(cm === 1 && red) && !(cm === 2 && blue) ? 0 : 1; }   // тёмный цветной контур (синий, красный) — контур; светлая заливка (бирюзовая) — нет
+    for (const cm of loose ? [0, 1, 2] : ksz && !S.cfg.noColorOnly ? [0, 3] : [0]) { const inv = new Uint8Array(ink.g.length);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const k = (y * W + x) * 4, sat = Math.max(rgb[k], rgb[k + 1], rgb[k + 2]) - Math.min(rgb[k], rgb[k + 1], rgb[k + 2]), lum = 0.3 * rgb[k] + 0.59 * rgb[k + 1] + 0.11 * rgb[k + 2], red = rgb[k] > rgb[k + 2] + 60, blue = rgb[k + 2] > rgb[k] + 60; inv[y * W + x] = bin[y * W + x] && (sat < 45 || (loose ? lum < 110 : ksz ? lum < 175 && !S.cfg.noColorRing : false)) && !(cm === 1 && red) && !(cm === 2 && blue) ? 0 : 1;
+        if (cm === 3) inv[y * W + x] = (red || blue) && sat > 50 ? 0 : 1; }   // мелкие цветные модули: контур — только цветной (чёрные линии мебели и стен режут модуль на куски)
+      if (cm === 3) { // где чёрная линия пересекает цветной контур, контур прерван — заделываем: точка между цветными слева-справа или сверху-снизу (до 2 px)
+        const C = inv.slice(), isC = (x, y) => !C[y * W + x];
+        for (let y = y0 + 2; y < y1 - 2; y++) for (let x = x0 + 2; x < x1 - 2; x++) if (C[y * W + x] && bin[y * W + x]) {
+          if ((isC(x - 1, y) || isC(x - 2, y)) && (isC(x + 1, y) || isC(x + 2, y)) || (isC(x, y - 1) || isC(x, y - 2)) && (isC(x, y + 1) || isC(x, y + 2))) inv[y * W + x] = 0; } }   // тёмный цветной контур (синий, красный) — контур; светлая заливка (бирюзовая) — нет
       const halves = [];
       for (const h of comps(inv, W, H, x0, y0, x1, y1)) { const hw = h.x1 - h.x0 + 1, hh = h.y1 - h.y0 + 1; if (h.x0 <= x0 || h.y0 <= y0 || h.x1 >= x1 - 1 || h.y1 >= y1 - 1) continue;
-        if (h.a < hw * hh * 0.5) continue;
+        if (h.a < hw * hh * (ksz ? 0.3 : 0.5)) continue;   // у мелкого модуля розетки внутренность — квадрат минус кружок
         { // контур модуля тонкий; у буквы «О» логотипа или жирной рамки — толстый
           const lim = Math.max(4, Math.round(Math.max(hw, hh) * 0.15)), cy = Math.round((h.y0 + h.y1) / 2), cx = Math.round((h.x0 + h.x1) / 2);
           const run = (x, y, dx, dy) => { let n = 0; while (n <= lim + 1 && x >= 0 && y >= 0 && x < W && y < H && !inv[y * W + x]) { n++; x += dx; y += dy; } return n; };
           const th = [run(h.x0 - 1, cy, -1, 0), run(h.x1 + 1, cy, 1, 0), run(cx, h.y0 - 1, 0, -1), run(cx, h.y1 + 1, 0, 1)];
           if (th.filter(t => t > lim).length >= 2) continue; }
+        if (ksz) { // мелкие белые модули: у квадратной «дырки» за углами — контур; у кружка розетки внутри модуля за углами — белое
+          let cn = 0; for (const [X, Y] of [[h.x0 - 1, h.y0 - 1], [h.x1 + 1, h.y0 - 1], [h.x0 - 1, h.y1 + 1], [h.x1 + 1, h.y1 + 1]]) { let on = 0; for (let j = -1; j <= 1 && !on; j++) for (let i = -1; i <= 1; i++) if (!inv[(Y + j) * W + X + i]) { on = 1; break; } cn += on; }
+          if (cn < 3) continue; }
         if (Math.abs(hw - hh) <= Math.max(2, 0.12 * hw) && hw >= smin * 0.5 && hw <= smax * 1.6) { const e = Math.max(1, Math.round(hw * 0.04)); raw.push({ x0: h.x0 - e, y0: h.y0 - e, x1: h.x1 + e, y1: h.y1 + e, hole: 1 }); continue; }
         const L = Math.max(hw, hh), sh = Math.min(hw, hh); if (L >= smin * 0.5 && L <= smax * 1.6 && Math.abs(L / sh - 2.15) < 0.45) halves.push(Object.assign({ v: hh > hw }, h)); }
       for (let i = 0; i < halves.length; i++) for (let j = i + 1; j < halves.length; j++) { const a = halves[i], b = halves[j]; if (a.v !== b.v) continue;
@@ -654,27 +691,46 @@
         if (sd < Math.max(6, P * 0.6) || sd > P * 1.6 || n > 6 || Math.abs(L / P - n) > 0.3 * n || c.a < cw * ch * 0.18) continue;
         const hz = cw >= ch, cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, st = L / n, half = st / 2 + 1;
         for (let k = 0; k < n; k++) { const m = (hz ? c.x0 : c.y0) + (k + 0.5) * st, X = hz ? m : cx, Y = hz ? cy : m; raw.push({ x0: Math.round(X - half), x1: Math.round(X + half), y0: Math.round(Y - half), y1: Math.round(Y + half), fillc: n }); } } }
-    let cand = raw.filter(c => { const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1; return Math.abs(cw - ch) <= Math.max(2, 0.1 * cw) && cw >= smin * 0.6 && cw <= smax * 2 && !inEx(c) && !inSmp(c) && (c.fillc || boxDark(ink, c, thr) > 0.88); });
+    let cand = raw.filter(c => { const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1; return Math.abs(cw - ch) <= Math.max(2, 0.1 * cw) && cw >= smin * (ksz ? 0.85 : 0.6) && cw <= smax * 2 && !inEx(c) && !inSmp(c) && (c.fillc || boxDark(ink, c, thr) > 0.88); });
     const corners = c => { let n = 0; for (const [X, Y] of [[c.x0, c.y0], [c.x1, c.y0], [c.x0, c.y1], [c.x1, c.y1]]) { let on = 0; for (let j = -2; j <= 2 && !on; j++) for (let i = -2; i <= 2; i++) { const k = ((Y + j) * W + X + i) * 4; if (Math.max(rgb[k], rgb[k + 1], rgb[k + 2]) - Math.min(rgb[k], rgb[k + 1], rgb[k + 2]) > 80 && Math.max(rgb[k], rgb[k + 2]) > 150) { on = 1; break; } } n += on; } return n; };
     if (loose) cand = cand.filter(c => c.fillc && ringCol(rgb, W, c) && corners(c) >= 3);   // контур модуля — цветной квадрат (у кружков светильников углы пустые); заливка плафона, буквы — нет   // мелкие модули — только рамки, найденные по заливке (дырки и контуры при таком размере шумят)
     if (false) cand = cand.filter(c => { if (c.fillc) return true; const f = modDesc(ink, rgb, W, c).fill; return Math.max(...f) - Math.min(...f) >= 10 && fills.some(t => Math.max(...t.map((v, k) => Math.abs(v - f[k]))) < 32); });   // белое («о» в тексте) — не модуль
     if (loose) S._dbgL = { raw: raw.filter(c => (c.x1 - c.x0) < 30 && (c.y1 - c.y0) < 30 && (c.x1 - c.x0) > 5).map(c => [c.x0, c.y0, c.x1 - c.x0 + 1, c.y1 - c.y0 + 1, c.hole || c.split || 0]).slice(0, 400), cand: cand.map(c => [c.x0, c.y0, c.x1 - c.x0 + 1]) };
+    if (ksz) cand = cand.filter(c => { const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, w = c.x1 - c.x0; return !cand.some(d => d !== c && d.x1 - d.x0 > w * 1.2 && cx > d.x0 && cx < d.x1 && cy > d.y0 && cy < d.y1); });   // кружок розетки внутри модуля — не модуль
     // размер модулей на плане — самый частый
     const hist = {}; cand.forEach(c => { const v = c.x1 - c.x0 + 1; hist[v] = (hist[v] || 0) + 1; }); let Sz = 0, bc = 0; for (const k in hist) { const v = hist[k] + (hist[+k - 1] || 0) + (hist[+k + 1] || 0); if (v > bc) { bc = v; Sz = +k; } }
     S._dbgM = { stage: 'size', loose: !!loose, bc, Sz, n: cand.length, hist: Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 8) }; (S._dbgML = S._dbgML || []).push(S._dbgM); if (bc < 3) return { found: [], handled: [] };
     if (force && force.size) Sz = force.size;   // «Найти ещё»: размер модулей уже известен по первому поиску
     if (!loose) S._dbgPre = cand.map(c => [c.x0, c.y0, c.x1 - c.x0 + 1, c.y1 - c.y0 + 1, c.hole || 0]);
+    if (ksz) cand = cand.map(c => { const w = c.x1 - c.x0 + 1; if (w < Sz * 1.3 || w > Sz * 1.8) return c; const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, hs = (Sz - 1) / 2;   // модуль в своей рамке: квадрат рамки → модуль в центре
+      return { x0: Math.round(cx - hs), y0: Math.round(cy - hs), x1: Math.round(cx - hs) + Sz - 1, y1: Math.round(cy - hs) + Sz - 1, own: 1 }; });
     if (!loose) cand = cand.filter(c => { const d = c.x1 - c.x0 + 1 - Sz; return d >= -Math.max(2, Sz * (S.cfg.modTolLo || 0.12)) && d <= Math.max(2, Sz * (S.cfg.modTol || 0.22)); });   /* модуль в отдельной рамке: контур сливается с рамкой — квадрат на 15–20 % крупнее */
     { // один модуль — один кандидат (квадрат по контуру, «дырка» внутри и половинки дают один и тот же модуль)
       const keep = []; cand.sort((a, b) => (a.hole || 0) - (b.hole || 0) || Math.abs(a.x1 - a.x0 + 1 - Sz) - Math.abs(b.x1 - b.x0 + 1 - Sz));
       for (const c of cand) { const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2; if (!keep.some(k => Math.abs((k.x0 + k.x1) / 2 - cx) < Sz * 0.45 && Math.abs((k.y0 + k.y1) / 2 - cy) < Sz * 0.45)) keep.push(c); }
       cand = keep; }
+    if (ksz && cand.length) { // соседи по рамке: модуль под точкой выноски или с бледной стороной «дыркой» не находится — проверяем квадраты вплотную к найденным
+      const col = (x, y) => { const k = (y * W + x) * 4, mx = Math.max(rgb[k], rgb[k + 1], rgb[k + 2]), mn = Math.min(rgb[k], rgb[k + 1], rgb[k + 2]); return mx - mn > 60 && Math.max(rgb[k], rgb[k + 2]) > 140; };
+      const anyI = (x, y) => col(x, y) || (ink.g[y * W + x] || 0) > 0.2;
+      const side = (f, xa, ya, xb, yb) => { const hz = ya === yb; let n = 0, on = 0; for (let t = hz ? xa : ya; t <= (hz ? xb : yb); t++) { n++; let h = 0; for (let e = -1; e <= 1 && !h; e++) h = hz ? f(t, ya + e) : f(xa + e, t); on += h ? 1 : 0; } return on / n; };
+      const sides = (x0, y0, s) => { const x1 = x0 + s - 1, y1 = y0 + s - 1, q = [[x0 + 2, y0, x1 - 2, y0], [x0 + 2, y1, x1 - 2, y1], [x0, y0 + 2, x0, y1 - 2], [x1, y0 + 2, x1, y1 - 2]];
+        const c = q.map(a => side(col, ...a)), a = q.map(a => side(anyI, ...a)); const cs = c.filter(v => v >= 0.7).length; return cs >= 3 && Math.min(...a) >= 0.7 ? Math.min(...c.sort((p, r) => r - p).slice(0, 3)) + Math.min(...a) : 0; };
+      const has = (x0, y0, s) => cand.some(k => Math.abs((k.x0 + k.x1) / 2 - (x0 + s / 2)) < Sz * 0.45 && Math.abs((k.y0 + k.y1) / 2 - (y0 + s / 2)) < Sz * 0.45);
+      const q = cand.slice(); let added = 0;
+      while (q.length && added < cand.length * 3) { const c = q.shift(), s = c.x1 - c.x0 + 1;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { let bst = null, bv = 0;
+          for (let p = s - 2; p <= s + 1; p++) for (let e = -1; e <= 1; e++) { const nx = c.x0 + dx * p + (dy ? e : 0), ny = c.y0 + dy * p + (dx ? e : 0);
+            if (nx < 2 || ny < 2 || nx + s > W - 2 || ny + s > H - 2) continue; const v = sides(nx, ny, s); if (v > bv) { bv = v; bst = { x0: nx, y0: ny, x1: nx + s - 1, y1: ny + s - 1, nb: 1 }; } }
+          if (bst && !has(bst.x0, bst.y0, s) && !inEx(bst) && !inSmp(bst) && (!region || (bst.x0 >= region.x0 && bst.x1 <= region.x1 && bst.y0 >= region.y0 && bst.y1 <= region.y1))) { cand.push(bst); q.push(bst); added++; } } }
+      S._dbgNb = added; }
     const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
-    const found = []; S._dbgC = []; S._dbgM = { Sz, n: cand.length, tpl: ok.map(t => [t.i, t.size, t.fill.join(','), +t.d.sd.toFixed(3), +t.cap.toFixed(3)]) }; (S._dbgML = S._dbgML || []).push(S._dbgM);
+    const found = []; S._dbgC = []; S._dbgM = { Sz, n: cand.length, tpl: ok.map(t => [t.i, t.size, t.fill.join(','), +t.d.sd.toFixed(3), +t.cap.toFixed(3), +(t.rf || 0).toFixed(2)]) }; (S._dbgML = S._dbgML || []).push(S._dbgM);
     // все модули легенды с цветной заливкой (бежевые) — белые квадраты на плане это условные обозначения рядом с модулями (УГО), не модули: не считать кандидатами
     const tintT = ok.every(t => Math.max(...t.fill) - Math.min(...t.fill) >= 12 && Math.max(...t.fill) < 245); let nWhite = 0; const marg = [];
     for (const c of cand) {
-      const md = modDesc(ink, rgb, W, c); let best = null, bv = -9, b2 = -9;
+      const md = modDesc(ink, rgb, W, c, !!ksz); let best = null, bv = -9, b2 = -9;
+      // мелкий модуль: рамка кандидата может съехать на 1–2 px (соседний контур, выноска) — рисунок сравниваем и со сдвигами
+      const mds = ksz ? [md, ...[[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1], [-2, 0], [2, 0], [0, -2], [0, 2]].map(([dx, dy]) => modDesc(ink, rgb, W, { x0: c.x0 + dx, y0: c.y0 + dy, x1: c.x1 + dx, y1: c.y1 + dy }, true))] : [md];
       if (tintT && !loose && !S.cfg.noWhite) { let wn = 0, n = 0; const iw = c.x1 - c.x0, ih = c.y1 - c.y0;   // внутри больше 40 % белого — УГО (белый квадрат с рисунком), не модуль
         for (let y = c.y0 + Math.round(ih * 0.15); y < c.y1 - ih * 0.15; y += 2) for (let x = c.x0 + Math.round(iw * 0.15); x < c.x1 - iw * 0.15; x += 2) { const k = (y * W + x) * 4; n++; if (Math.min(rgb[k], rgb[k + 1], rgb[k + 2]) > 238) wn++; }
         if (n && wn / n > 0.4) { nWhite++; continue; } }
@@ -683,22 +739,35 @@
       let left = c.x0; { const cy = Math.round((c.y0 + c.y1) / 2); for (let x = c.x0 - 2; x > c.x0 - (c.x1 - c.x0) * 0.6 && x > 0; x--) if ((ink.g[cy * ink.w + x] || 0) > 0.35) { left = x; break; } }
       const cap = capOf(ink, c, top, left, rgb);
       const capped = ok.some(t => t.cap > 0.15) ? cap > 0.15 : null;   // залитая «шапка» = влагозащищённое исполнение
-      const oc = loose ? ringCol(rgb, W, c) : null;
+      const oc = loose || ksz ? ringCol(rgb, W, c) : null;   // мелкие модули: цвет контура (синий у модуля, красный в легенде — другой вид)
       // мелкий модуль: перегородка через центр (цвета контура) — две клавиши
       let keys = 0; if (loose) { const isC = (x, y) => { const k = (y * W + x) * 4, R = rgb[k], G = rgb[k + 1], B = rgb[k + 2]; return oc === 'r' ? R > B + 60 && R > 120 && G < 120 : B > R + 60 && B > 120 && G < 160; };
         const x0c = c.x0 + 2, x1c = c.x1 - 2, y0c = c.y0 + 2, y1c = c.y1 - 2, cx = Math.round((c.x0 + c.x1) / 2), cy = Math.round((c.y0 + c.y1) / 2); let hv = 0, vv = 0;
         for (let d = -1; d <= 1; d++) { let a = 0, n = 0; for (let x = x0c; x <= x1c; x++) { n++; a += isC(x, cy + d); } hv = Math.max(hv, a / n); a = 0; n = 0; for (let y = y0c; y <= y1c; y++) { n++; a += isC(cx + d, y); } vv = Math.max(vv, a / n); }
         keys = Math.max(hv, vv) > 0.7 ? 2 : 1; }   // мелкие модули: цвет контура (красный — перекрёстный и т. п.) различает виды надёжнее рисунка
-      for (const t of ok) {
-        const cd = loose ? 0 : Math.max(...t.fill.map((v, k) => Math.abs(v - md.fill[k]))) / 255;   // цвет заливки (мелкие модули: уже отобраны по заливке, медиану портят точки проводов)
+      let okc = ok; const rfc = ksz ? Math.max(...[[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) => ringFeat(ink, rgb, W, { x0: c.x0 + dx, y0: c.y0 + dy, x1: c.x1 + dx, y1: c.y1 + dy }))) : 0;
+      if (ksz && ok.every(t => t.oc)) {
+        if (!oc) continue;   // чёрный контур (буквы, мебель) — не модуль: в легенде все модули цветные
+        if (!ok.some(t => t.oc === oc)) {   // цвета нет в легенде: синий на планах электрики — слаботочка (RJ45, ТВ, телефон)
+          const lv = ok.filter(t => /rj\s*-?\d|интернет|компьют|\bтв\b|tv|телеф|слаботоч|lan|data/i.test(samples[t.i].label || ''));
+          if (oc !== 'b' || lv.length !== 1) continue;
+          { let nb = 0, np = 0; for (let x = c.x0; x <= c.x1; x++) for (const y of [c.y0, c.y1]) { np++; let h = 0; for (let e = -1; e <= 1 && !h; e++) { const k = ((y + e) * W + x) * 4; h = rgb[k + 2] > rgb[k] + 60 && rgb[k + 2] > 120; } nb += h ? 1 : 0; }
+            for (let y = c.y0; y <= c.y1; y++) for (const x of [c.x0, c.x1]) { np++; let h = 0; for (let e = -1; e <= 1 && !h; e++) { const k = (y * W + x + e) * 4; h = rgb[k + 2] > rgb[k] + 60 && rgb[k + 2] > 120; } nb += h ? 1 : 0; }
+            if (nb < np * 0.6) continue; }   // синий квадрат целиком, а не синяя линия рядом
+          const t = lv[0]; found.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: t.i, c: 0.6, margin: 0.2, mod: true, unsure: true, sm: 1 });
+          (S._dbgC = S._dbgC || []).push([c.x0, c.y0, t.i, 0.6, 0.2]); continue; }
+        okc = ok.filter(t => t.oc === oc); }
+      for (const t of okc) {
+        const cd = loose || ksz ? 0 : Math.max(...t.fill.map((v, k) => Math.abs(v - md.fill[k]))) / 255;   // цвет заливки (мелкие модули: уже отобраны по заливке, медиану портят точки проводов)
         if (cd > 0.22) continue;
         const flatT = t.d.sd < 0.04, flatC = md.d.sd < 0.04;
-        const sim = u => Math.max(...[0, 1, 2, 3].map(r => dot(rotDesc(u.d, r).v, md.d.v)));
+        const sim = u => Math.max(...mds.map(m => Math.max(...[0, 1, 2, 3].map(r => m.d.mk ? mdot(rotDesc(u.d, r), m.d) : dot(rotDesc(u.d, r).v, m.d.v)))));
         let v = flatT && flatC ? 1 : flatT || flatC ? 0.2 : sim(t);
         if (capped && t.cap > 0.15 && !flatC) v = Math.max(v, ...ok.filter(u => u.d.sd >= 0.04 && Math.max(...[0, 1, 2, 3].map(r => dot(rotDesc(u.d, r).v, t.d.v))) > 0.4 && Math.max(...u.fill.map((q, k) => Math.abs(q - md.fill[k]))) / 255 <= 0.22).map(sim));   // влагозащищённая с крышкой: рисунок любой розетки, тип — по шапке
         v -= cd * 2;
         if (capped !== null && capped !== t.cap > 0.15) v -= 0.6;   // пометка различает типы с одинаковым модулем (розетка / влагозащищённая)
         if (oc && t.oc && oc !== t.oc) v -= 1;
+        if (ksz) v -= Math.abs(t.rf - rfc) * 0.8;   // мелкий модуль: большое кольцо (розетка) есть / нет — надёжнее рисунка
         if (keys && t.keys && keys !== t.keys) v -= 0.8;
         if (v > bv) { b2 = bv; bv = v; best = t; } else if (v > b2) b2 = v;
         (c._vs = c._vs || []).push([t.vid, v, t]);
@@ -708,9 +777,11 @@
         if (lv && lv[1] >= 0.45 && bv - lv[1] < 0.12) { b2 = bv; bv = lv[1]; best = lv[2]; } }
       // запас над лучшим ДРУГОГО вида (две строки легенды одного вида не мешают друг другу)
       const bo = best ? Math.max(-9, ...(c._vs || []).filter(q => q[0] !== best.vid).map(q => q[1])) : -9;
-      if (best) (S._dbgC = S._dbgC || []).push([c.x0, c.y0, best.i, +bv.toFixed(2), +(bv - b2).toFixed(2)]);
-      if (best && bv < 0.65 && !loose && !S.cfg.noMargin && bv >= 0.45 && bv - bo >= 0.15) marg.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: bv, margin: bv - bo, mod: true });
-      if (best && bv >= 0.65) found.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: bv, margin: bv - b2, mod: true });
+      if (best) (S._dbgC = S._dbgC || []).push([c.x0, c.y0, best.i, +bv.toFixed(2), +(bv - b2).toFixed(2), +rfc.toFixed(2)]);
+      if (best && bv < 0.65 && !loose && !ksz && !S.cfg.noMargin && bv >= 0.45 && bv - bo >= 0.15) marg.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: bv, margin: bv - bo, mod: true });
+      if (best && bv >= 0.65) found.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: bv, margin: bv - b2, mod: true, sm: ksz ? 1 : undefined });
+      // мелкие белые модули (×0,55 легенды): рисунок грубее — порог ниже, но с запасом над другим видом
+      else if (ksz && best && (bv >= 0.5 && bv - bo >= 0.12 || bv >= 0.25 && bv - bo >= 0.15 || bv >= 0.4 && bv - bo >= 0.1 || bv >= -0.05 && bv - bo >= 0.3)) found.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: bv, margin: bv - bo, mod: true, sm: 1 });
       // мелкий модуль (рамка найдена по заливке): вид по рисунку ненадёжен — ставим лучший и помечаем «проверить вид» (рамки и число постов верны)
       else if (best && loose && c.fillc) found.push({ x: c.x0 - 1, y: c.y0 - 1, w: c.x1 - c.x0 + 3, h: c.y1 - c.y0 + 3, ti: best.i, c: Math.max(0.5, bv), margin: 0, mod: true, unsure: true });
     }
