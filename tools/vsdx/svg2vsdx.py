@@ -206,7 +206,7 @@ def walk(pg, el, st, root, media):
     for ch in list(el):
         if tag != 'text': walk(pg, ch, st, root, media)
 
-def build(out, svgs, base, page='A3', root='.', names=None):
+def build(out, svgs, base, page='A3', root='.', names=None, masters=True, windows=False):
     media = []; pages = []
     for i, s in enumerate(svgs):
         r = ET.fromstring(open(s, encoding='utf-8').read() if os.path.exists(s) else s)
@@ -224,11 +224,14 @@ def build(out, svgs, base, page='A3', root='.', names=None):
     skip = {'visio/pages/pages.xml', 'visio/windows.xml', '[Content_Types].xml', 'visio/_rels/document.xml.rels'}
     for it in zin.infolist():
         if it.filename in skip or it.filename.startswith('visio/pages/'): continue
+        if not masters and (it.filename.startswith('visio/masters/') or it.filename.startswith('visio/media/image')): continue
         zout.writestr(it, zin.read(it.filename))
     ct = zin.read('[Content_Types].xml').decode('utf-8')
     ct = ct.replace('application/vnd.ms-visio.stencil.main+xml', 'application/vnd.ms-visio.drawing.main+xml')
     ct = re.sub(r'<Override PartName="/visio/windows.xml"[^>]*/>', '', ct)
     ct = re.sub(r'<Override PartName="/visio/pages/[^"]*"[^>]*/>', '', ct)
+    if not masters: ct = re.sub(r'<Override PartName="/visio/masters/[^"]*"[^>]*/>', '', ct)
+    if windows: ct = ct.replace('</Types>', '<Override PartName="/visio/windows.xml" ContentType="application/vnd.ms-visio.windows+xml"/></Types>')
     add = '<Override PartName="/visio/pages/pages.xml" ContentType="application/vnd.ms-visio.pages+xml"/>' + ''.join(
         f'<Override PartName="/visio/pages/page{i + 1}.xml" ContentType="application/vnd.ms-visio.page+xml"/>' for i in range(len(pages)))
     for ext, mime in (('png', 'image/png'), ('jpeg', 'image/jpeg')):
@@ -237,6 +240,10 @@ def build(out, svgs, base, page='A3', root='.', names=None):
     zout.writestr('[Content_Types].xml', ct)
     dr = zin.read('visio/_rels/document.xml.rels').decode('utf-8')
     dr = re.sub(r'<Relationship [^>]*windows[^>]*/>', '', dr)
+    if not masters: dr = re.sub(r'<Relationship [^>]*masters[^>]*/>', '', dr)
+    if windows:
+        dr = dr.replace('</Relationships>', '<Relationship Id="rId9" Type="http://schemas.microsoft.com/visio/2010/relationships/windows" Target="windows.xml"/></Relationships>')
+        zout.writestr('visio/windows.xml', f"<?xml version='1.0' encoding='utf-8' ?><Windows ClientWidth='1600' ClientHeight='900' {VNS}><Window ID='0' WindowType='Drawing' WindowState='1073741824' WindowLeft='0' WindowTop='0' WindowWidth='1600' WindowHeight='900' ContainerType='Page' Page='0' ViewScale='-1' ViewCenterX='0' ViewCenterY='0'><ShowRulers>1</ShowRulers><ShowGrid>1</ShowGrid><ShowPageBreaks>0</ShowPageBreaks><ShowGuides>1</ShowGuides><ShowConnectionPoints>1</ShowConnectionPoints><GlueSettings>9</GlueSettings><SnapSettings>65847</SnapSettings><SnapExtensions>34</SnapExtensions><SnapAngles/><DynamicGridEnabled>1</DynamicGridEnabled><TabSplitterPos>0.5</TabSplitterPos></Window></Windows>")
     zout.writestr('visio/_rels/document.xml.rels', dr)
     pxml = [f"<?xml version='1.0' encoding='utf-8' ?><Pages {VNS}>"]; prel = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">']
     for i, pg in enumerate(pages):
