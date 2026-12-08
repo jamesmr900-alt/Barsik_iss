@@ -14,7 +14,7 @@ from PIL import Image
 
 NS = '{http://www.w3.org/2000/svg}'
 XL = '{http://www.w3.org/1999/xlink}'
-PAGES = {'A3': (16.5354, 11.6929), 'A4': (11.6929, 8.2677)}
+PAGES = {'A1': (33.1102, 23.3858), 'A2': (23.3858, 16.5354), 'A3': (16.5354, 11.6929), 'A4': (11.6929, 8.2677)}
 VNS = "xmlns='http://schemas.microsoft.com/office/visio/2012/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' xml:space='preserve'"
 
 def q(s): return html.escape(str(s), quote=True)
@@ -147,7 +147,7 @@ def add_text(pg, el, st):
     txt = ''.join(el.itertext()).strip()
     if not txt: return
     x, y = float(el.get('x', 0)), float(el.get('y', 0)); fs = float(st.get('font-size', 12))
-    W = max(len(txt) * fs * 0.62 * pg.k, 0.05); H = fs * 1.35 * pg.k
+    W = max((len(txt) * 0.66 + 0.6) * fs * pg.k, 0.05); H = fs * 1.35 * pg.k   # с запасом: иначе короткие надписи переносятся
     anchor = st.get('text-anchor', 'start'); lpx = {'start': 0, 'middle': W / 2, 'end': W}.get(anchor, 0)
     ang = 0
     m = re.search(r'rotate\(\s*(-?[\d.]+)', el.get('transform', ''))
@@ -298,7 +298,7 @@ def build(out, svgs, base, page='A3', root='.', names=None, masters=True, window
     for i, s in enumerate(svgs):
         r = ET.fromstring(open(s, encoding='utf-8').read() if os.path.exists(s) else s)
         vb = [float(v) for v in r.get('viewBox').split()]
-        pw, ph = PAGES[page]
+        pw, ph = PAGES[page[i] if isinstance(page, (list, tuple)) else page]   # формат — общий или по листам
         if vb[3] > vb[2] * 1.15: pw, ph = ph, pw   # книжная — только если лист заметно выше ширины
         pg = Page(vb[2], vb[3], pw, ph)
         # белый фон листа не переносим (первый rect на весь лист)
