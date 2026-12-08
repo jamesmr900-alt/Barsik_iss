@@ -17,6 +17,7 @@ W, H = 4300, 3040
 PT = 0.667                    # px на 1 pt фигуры (фигуры Visio в натуральную величину: 1 мм = 2,835 pt) → модуль 18 мм ≈ 34 px
 WC = {'A': '#8a8a8a', 'B': '#e53935', 'C': '#212121', 'N': '#1e88e5', 'PE': '#43a047', '24': '#d32f2f', '0V': '#212121', 'RA': '#f9a825', 'RB': '#9e9e9e', 'SIG': '#7b1fa2'}
 PHN = {'A': 'L1', 'B': 'L2', 'C': 'L3'}
+LAST = {}
 
 # ---------------- библиотека фигур ----------------
 _SYM = {}      # id → (symbol svg, viewBox crop)
@@ -141,18 +142,41 @@ class Router:
         self.lanes = {}           # (gap, lane) → [(x0, x1)]
         self.tl, self.tr = trunk_l, trunk_r   # (x_from, step)
         self.trunks = {}          # (side, k) → [(y0, y1)]
+        self.cols = {}            # x → занятые интервалы по y
+        self.need = {}            # промежуток → сколько полос понадобилось
         self.out = []
     def lane(self, g, x0, x1, pref=None):
         y0, y1 = self.gaps[g]; a, b = min(x0, x1) - 7, max(x0, x1) + 7
-        top = y0 + (self.m_top if g > 0 else 20); bot = y1 - (self.m_bot if g < len(self.gaps) - 1 else 20)
-        n = max(int((bot - top) / 6), 1)
+        top = y0 + (self.m_top if g > 0 else getattr(self, 'g0_top', 20)); bot = y1 - (self.m_bot if g < len(self.gaps) - 1 else 20)
+        n = max(int((bot - top) / 5), 1)
         order = list(range(n))
         if pref == 'low': order = order[::-1]
         for k in order:
+            if k >= len(order) - 0: pass
             if all(b < u or a > v for u, v in self.lanes.get((g, k), [])):
-                self.lanes.setdefault((g, k), []).append((a, b)); return top + 3 + k * 6
-        self.overflow = getattr(self, 'overflow', 0) + 1
+                self.need[g] = max(self.need.get(g, 0), k + 1)
+                self.lanes.setdefault((g, k), []).append((a, b)); return top + 3 + k * 5
+        self.overflow = getattr(self, 'overflow', 0) + 1; self.need[g] = self.need.get(g, 0) + 1
         return (top + bot) / 2
+    def corridor(self, side, ga, gb, ax, bx):
+        """вертикаль в свободном коридоре: правее (левее) всех промежуточных реек, ближе к клеммам"""
+        lo, hi = min(ga, gb), max(ga, gb)
+        mids = range(lo, hi)
+        ext = getattr(self, 'rail_ext', None)
+        if ext and len(mids):
+            if side == 'R': base = max(ext[i][1] for i in mids) + 14; base = max(base, min(max(ax, bx), self.tr[0]) if False else base)
+            else: base = min(ext[i][0] for i in mids) - 14
+        else:
+            base = self.tr[0] if side == 'R' else self.tl[0]
+        ya, yb = self.gaps[lo][0], self.gaps[hi][1]
+        step = 7 if side == 'R' else -7
+        x = base
+        for k in range(200):
+            if all(yb < u or ya > v for u, v in self.cols.get(round(x), [])): return x
+            x += step
+        return base
+    def take_col(self, x, ya, yb):
+        self.cols.setdefault(round(x), []).append((min(ya, yb) - 6, max(ya, yb) + 6))
     def trunk(self, side, ya, yb):
         a, b = min(ya, yb) - 6, max(ya, yb) + 6
         for k in range(60):
@@ -214,10 +238,9 @@ def render_wires(sh, router, rail_of_y):
             pts = [(ax, ay), (ax, la), (slot, la), (slot, lb), (bx, lb), (bx, by)]
         else:
             side = via or ('R' if (ax + bx) / 2 > router.mid else 'L')
-            la = router.lane(ga, ax, router.tr[0] if side == 'R' else router.tl[0])
-            lb = router.lane(gb, bx, router.tr[0] if side == 'R' else router.tl[0])
-            tx = router.trunk(side, la, lb)
-            router.lanes  # (полосы уже заняты до ствола)
+            tx = router.corridor(side, ga, gb, ax, bx)
+            la = router.lane(ga, ax, tx); lb = router.lane(gb, bx, tx)
+            router.take_col(tx, la, lb)
             pts = [(ax, ay), (ax, la), (tx, la), (tx, lb), (bx, lb), (bx, by)]
         d = rpath(pts)
         s_w += f'<path d="{d}" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="{width + 1.6}" stroke-linejoin="round"/><path d="{d}" fill="none" stroke="{col}" stroke-width="{width}" stroke-linejoin="round"/>'
@@ -246,15 +269,11 @@ def comb(devs, pole_names, phases=None):
         s += f'<rect x="{x - 3:.1f}" y="{y - 13:.1f}" width="6" height="13" fill="{c}" stroke="#5d4037" stroke-width=".6"/>'
     return s
 
-def frame(body, title, sub, sheet_no, total, defs):
-    stamp_x, stamp_y = W - 760, H - 230
-    rows = [('Объект:', 'Кафе — щит освещения и силовой'), (f'Часть {sheet_no}.', title), ('Город:', ''), ('Клиент:', ''), ('Подготовил:', 'Иванов Сергей'), ('Должность:', 'Инженер'), ('Контакты:', '')]
-    stamp = f'<rect x="{stamp_x}" y="{stamp_y}" width="720" height="196" fill="#eeeeee" stroke="#9e9e9e"/>' + ''.join(
-        f'<text x="{stamp_x + 16}" y="{stamp_y + 30 + i * 24}" font-size="16" font-weight="bold" fill="#8b1a1a">{k}</text><text x="{stamp_x + 150}" y="{stamp_y + 30 + i * 24}" font-size="16" font-style="italic">{esc(v)}</text>'
-        for i, (k, v) in enumerate(rows)) + f'<text x="{W - 52}" y="{H - 44}" font-size="13" text-anchor="end" fill="#777">Лист {sheet_no} из {total}</text>'
+def frame(body, title, sub, page, total, defs):
+    stamp = CS.stamp_svg(W, H, title, page, total, fs=21)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}"><defs>{defs}</defs>'
             f'<rect width="{W}" height="{H}" fill="#fff"/><rect x="24" y="24" width="{W - 48}" height="{H - 48}" fill="none" stroke="#333" stroke-width="2.5"/>'
-            f'<text x="70" y="88" font-size="38" font-weight="bold">{esc(title)}</text><text x="70" y="124" font-size="20" fill="#555">{esc(sub)}</text>{body}{stamp}</svg>')
+            f'<text x="70" y="88" font-size="40" font-weight="bold">{esc(title)}</text><text x="70" y="126" font-size="22" fill="#555">{esc(sub)}</text>{body}{stamp}</svg>')
 
 def rack(x0, x1, y0, y1, rails_y):
     """открытая стойка (как на фото): чёрные стойки с перфорацией + DIN-рейки"""
@@ -288,9 +307,9 @@ def table(x, y, cols, rows, fs=13, rh=19):
     return s, yy
 
 # ================= ЛИСТ 2а: силовая часть =================
-def sheet2a():
+def sheet2a(need=None):
     global PT
-    PT = 0.667; _SYM.clear(); sh = Sheet()
+    PT = 0.62; _SYM.clear(); sh = Sheet()
     G3 = {q[0]: q for q in CS.G3}; RC = CS.RCD; LI = CS.LIGHT
     rails = {}   # номер рейки → [устройства]
     rails[6] = [mcb_main('QF1'), kv1('KV1'), dblock('XN1', 'N', 'XN1'), dblock('XN2', 'N', 'XN2')]
@@ -306,11 +325,11 @@ def sheet2a():
     # PE-блоки — зелёные
     for d in rails[13][2:]:
         d.sid = fig('ekf_blk_s.svg', tint={'#d9d9d9': '#a5d6a7', '#bfbfbf': '#81c784', '#a6a6a6': '#66bb6a', '#ffffff': '#e8f5e9'})
-    X0 = 330; top0 = 170; DH = 85 * 2.835 * PT; GAP = (H - 230 - top0 - 8 * DH) / 9; pitch = DH + GAP
+    X0 = 330; top0 = 170; DH = 85 * 2.835 * PT; GS = gap_sizes(9, H - 230 - top0 - 8 * DH, need); GS[0] = max(GS[0], 72 + 54 + 5 * ((need or {}).get(0, 4) + 1))
     order = [6, 7, 8, 9, 10, 11, 12, 13]
     ry = {}; slots = {}; xmax = 0
     for i, r in enumerate(order):
-        y = top0 + GAP + i * pitch; ry[r] = y
+        y = top0 + sum(GS[:i + 1]) + i * DH; ry[r] = y
         x = X0 + 70; slots[i] = []
         for j, d in enumerate(rails[r]):
             if j and (d.tag.startswith('Q') and not d.tag.startswith('QF') or d.tag in ('KV1', 'XL1', 'XN1', 'QF10')):
@@ -320,13 +339,14 @@ def sheet2a():
                 slots[i].append(x + 9); x += 18
         xmax = max(xmax, x)
     railc = [ry[r] + DH / 2 for r in order]
-    gaps = [(ry[r] - GAP, ry[r]) for r in order] + [(ry[order[-1]] + DH, ry[order[-1]] + DH + GAP)]
+    gaps = [(ry[r] - GS[i], ry[r]) for i, r in enumerate(order)] + [(ry[order[-1]] + DH, ry[order[-1]] + DH + GS[-1])]
     def gap_of(y, side):
         for i, r in enumerate(order):
             if ry[r] - 2 <= y <= ry[r] + DH + 2: return i if side == 'top' else i + 1
         return 0
-    rx0, rx1 = X0 - 40, xmax + 520
-    router = Router(gaps, (X0 + 40, 7), (xmax + 30, 7)); router.mid = 0; router.m_top = 58; router.m_bot = 54
+    rx0, rx1 = X0 - 40, xmax + 260
+    router = Router(gaps, (X0 + 40, 7), (xmax + 30, 7)); router.mid = 0; router.m_top = 58; router.m_bot = 54; router.g0_top = 72
+    router.rail_ext = [(min(d.x for d in rails[r]), max(d.x + d.w for d in rails[r])) for r in order]
     def slot_for(ga, gb, ax, bx, used={}):
         rail = min(ga, gb)            # промежуток над рейкой i = i, под рейкой = i+1
         cand = slots.get(rail, [])
@@ -339,17 +359,15 @@ def sheet2a():
     router.slot_for = slot_for
     D = {d.tag: d for r in rails.values() for d in r}
     body = rack(rx0, rx1, top0, gaps[-1][1] + 10, railc)
-    # --- ввод ---
-    q1 = D['QF1']; vx = rx0 - 10
-    inp = ''
+    # --- ввод: сверху справа (сторона силовых кабелей; RS-485 — слева, лист 2б) ---
+    q1 = D['QF1']; inp = ''
     for i, (n, ph) in enumerate([('1', 'A'), ('3', 'B'), ('5', 'C'), ('N', 'N')]):
-        x, y, sd = q1.t(n); yl = gaps[0][0] + 50 + i * 12
-        d = rpath([(110, yl), (x, yl), (x, y)])
+        x, y, sd = q1.t(n); yl = gaps[0][0] + 14 + i * 13; xin = rx1 - 66 - i * 14
+        d = rpath([(xin, top0 - 40), (xin, yl), (x, yl), (x, y)])
         inp += f'<path d="{d}" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="7"/><path d="{d}" fill="none" stroke="{WC[ph]}" stroke-width="5.4"/>' + ferrule(x, y, 'top', WC[ph], {'A': 'L1', 'B': 'L2', 'C': 'L3', 'N': 'N'}[ph])
-    inp += f'<text x="80" y="{gaps[0][0] + 36}" font-size="16" font-weight="bold">Ввод ~380 В: ВВГнг(А)-LS 5×16 мм²</text>'
-    pex, pey, _ = D['XPE1'].t('IN')
-    yl = gaps[0][0] + 50 + 4 * 12
-    d = rpath([(110, yl), (rx0 + 20, yl), (rx0 + 20, gaps[-1][0] + 60), (pex, gaps[-1][0] + 60), (pex, pey)])
+    inp += f'<text x="{rx1 + 14}" y="{top0 - 14}" font-size="21" font-weight="bold">← Ввод ~380 В: ВВГнг(А)-LS 5×16 мм², сверху справа</text>'
+    pex, pey, _ = D['XPE1'].t('IN'); xin = rx1 - 66 - 4 * 14
+    d = rpath([(xin, top0 - 40), (xin, gaps[-1][0] + 40), (pex, gaps[-1][0] + 40), (pex, pey)])
     inp += f'<path d="{d}" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="7"/><path d="{d}" fill="none" stroke="#fdd835" stroke-width="5.4"/><path d="{d}" fill="none" stroke="{WC["PE"]}" stroke-width="5.4" stroke-dasharray="14 10"/>' + ferrule(pex, pey, 'top', WC['PE'], 'PE')
     # --- QF1 → распределительные блоки XL1-3, XN1 ---
     for n, blk, ph in [('2', 'XL1', 'A'), ('4', 'XL2', 'B'), ('6', 'XL3', 'C'), ("N'", 'XN1', 'N')]:
@@ -402,7 +420,7 @@ def sheet2a():
         for p in ['o1', 'o2', 'o3', 'o4']: sh.stub(D[b].t(p), WC['PE'], 'PE')
     sh.wire(D['XPE1'].t('i3'), D['XPE2'].t('IN'), WC['PE'], 'PE', 'PE', width=5)
     # --- отрисовка ---
-    w_s, f_s = render_wires(sh, router, gap_of)
+    w_s, f_s = render_wires(sh, router, gap_of); LAST['need'] = dict(router.need); LAST['over'] = getattr(router, 'overflow', 0)
     devs = ''.join(d.svg() for r in rails.values() for d in r)
     for r in order:
         body += f'<text x="{X0 - 70}" y="{railc[order.index(r)] + 6:.0f}" font-size="15" fill="#555" text-anchor="end">Рейка {r}</text>'
@@ -416,27 +434,20 @@ def sheet2a():
         for g, r, name in gs: rows.append(([g, PHN[ph] + ' / ' + q, r, name, cable(r, 1)], CS.PHF[ph]))
     for g in LI: rows.append(([g[0], PHN[g[2]], g[1], g[3], cable(g[1], 1)], CS.PHF[g[2]]))
     half = (len(rows) + 1) // 2
-    cols = [('Маркер', 84), ('Фаза', 104), ('Ном.', 70), ('Назначение', 360), ('Кабель', 200)]
-    body += f'<text x="{tx}" y="200" font-size="22" font-weight="bold">Отходящие линии (маркеры на проводах = обозначение автомата)</text>'
-    t1, _ = table(tx, 214, cols, rows[:half], fs=15, rh=23); t2, yend = table(tx + 850, 214, cols, rows[half:], fs=15, rh=23)
+    cols = [('Маркер', 100), ('Фаза', 125), ('Ном.', 82), ('Назначение', 600), ('Кабель', 245)]
+    body += f'<text x="{tx}" y="200" font-size="26" font-weight="bold">Отходящие линии (маркеры на проводах = обозначение автомата)</text>'
+    t1, _ = table(tx, 214, cols, rows[:half], fs=19.5, rh=30); t2, yend = table(tx + 1185, 214, cols, rows[half:], fs=19.5, rh=30)
     body += t1 + t2
-    yn = 214 + 27 + half * 23 + 50
+    yn = 214 + 34 + half * 30 + 55
     legend = [(WC['A'], 'L1 (A) — серый'), (WC['B'], 'L2 (B) — красный'), (WC['C'], 'L3 (C) — чёрный'), (WC['N'], 'N — синий'), (WC['PE'], 'PE — жёлто-зелёный')]
-    body += f'<text x="{tx}" y="{yn}" font-size="18" font-weight="bold">Цвета проводов</text>'
+    body += f'<text x="{tx}" y="{yn}" font-size="24" font-weight="bold">Цвета проводов</text>'
     for i, (c, t) in enumerate(legend):
-        body += f'<path d="M{tx + i * 290} {yn + 26}h60" stroke="{c}" stroke-width="6"/><text x="{tx + i * 290 + 70}" y="{yn + 31}" font-size="15">{t}</text>'
-    body += ferrule(tx + 20, yn + 70, 'bot', '#000', 'QF13') + f'<text x="{tx + 40}" y="{yn + 92}" font-size="15">— наконечник НШВИ + маркер (обозначение аппарата / цепи)</text>'
-    note, _ = CS.notes_box(tx, yn + 160, 1650, 'Обратить внимание', [
-        'Аппараты показаны фигурами Systeme Electric (Systeme9) из вашей библиотеки; в щите стоят CHINT — габариты и расположение клемм те же (1 модуль = 18 мм), номиналы — как на листе 1, сверить с бирками.',
-        'Ввод: QF1 4P C63 (10 кА) → распределительные блоки XL1–XL3 (L1–L3) и XN1/XN2 (N). Сечение перемычек от QF1 к блокам — как у вводного кабеля (16 мм²).',
-        'Трёхфазные группы QF2–QF6 и QF7–QF12 запитаны гребёнками 3ф от блоков фаз; гребёнку не нагружать больше её номинала (обычно 63 А) — проверить суммарный ток плит.',
-        'KV1 (реле напряжения 3ф) на фото без контактора: само по себе нагрузку не отключает — проверить, куда заведены его контакты 11-12-14.',
-        'Каждое УЗО Q1–Q9: L — от блока своей фазы, N — от XN; выход N только на свой блок N1–N9. Нули разных УЗО не объединять (на фото 5 блоков N на рейке 12 — проверить разделение).',
-        'Группы освещения QF50–QF62 и БП QF10–QF12 — без УЗО; их N — от XN3/XN4. Цепи QF51–QF56 идут на реле WB-MR6C (лист 2б), QF10–QF12 — на БП U1–U3.',
-        'Все многопроволочные жилы — в наконечниках НШВИ, маркировка на обоих концах; отходящие кабели — вниз из шкафа (марка по таблице).'], fs=16)
+        body += f'<path d="M{tx + i * 420} {yn + 30}h70" stroke="{c}" stroke-width="7"/><text x="{tx + i * 420 + 82}" y="{yn + 37}" font-size="20">{t}</text>'
+    body += ferrule(tx + 20, yn + 70, 'bot', '#000', 'QF13') + f'<text x="{tx + 44}" y="{yn + 100}" font-size="20">— наконечник НШВИ и маркер с обозначением аппарата или цепи</text>'
+    note, _ = CS.notes_box(tx, yn + 170, 2150, 'Примечания', ['Аппараты показаны фигурами Systeme Electric (Systeme9). В щите установлены автоматы CHINT с теми же габаритами (1 модуль — 18 мм) и тем же расположением клемм, поэтому схема подключения не меняется. Номиналы указаны по листу 1 и требуют сверки с маркировкой.', 'Вводной кабель завести в шкаф сверху справа и подключить к автомату QF1 4P C63 (10 кА). От QF1 перемычками того же сечения (16 мм²) запитать распределительные блоки фаз XL1–XL3 и блок нуля XN1.', 'Трёхфазные группы QF2–QF6 и QF7–QF12 запитать гребёнчатыми шинами от блоков фаз. Суммарный ток групп на одной гребёнке не должен превышать её номинал (обычно 63 А), поэтому необходимо проверить его по мощности плит и кухонного оборудования.', 'Реле напряжения KV1 на фото установлено без контактора, поэтому само по себе нагрузку не отключает. Необходимо проверить, куда заведены его контакты 11-12-14, и при необходимости добавить контактор на вводе.', 'Каждое УЗО Q1–Q9 подключить так: фазу — от блока своей фазы, ноль — от блока XN. Ноль после УЗО вывести только на свой блок N1–N9. Объединять нули разных УЗО нельзя, так как это приводит к ложным срабатываниям. На фото на рейке 12 установлено 5 блоков N, поэтому необходимо проверить, как нули разделены фактически.', 'Группы освещения QF50–QF62 и питание блоков 24 В (QF10–QF12) подключены без УЗО, их нули берутся с блоков XN3 и XN4. Автоматы QF51–QF56 питают общие клеммы COM реле WB-MR6C, а QF10–QF12 — блоки питания U1–U3 (лист 2б).', 'Силовые кабели (ввод, трёхфазные и групповые линии) вводить и выводить с правой стороны шкафа. Кабели RS-485 и датчиков вести по левой стороне отдельными пучками и не прокладывать рядом с силовыми (лист 2б).', 'Все многопроволочные жилы оконцевать наконечниками НШВИ и промаркировать с обеих сторон по таблице отходящих линий.'], fs=23)
     body += note
     defs = ''.join(v[0] for v in _SYM.values())
-    return frame(body, 'Лист 2а. Монтажная схема щита — силовая часть', 'Рейки 6–13: ввод, распределительные блоки, автоматы, УЗО, шины N/PE; провода, наконечники, маркировка', '2а', 5, defs)
+    return frame(body, 'Лист 2а. Монтажная схема щита — силовая часть', 'Рейки 6–13: ввод, распределительные блоки, автоматы, УЗО, шины N/PE; провода, наконечники, маркировка', 2, 5, defs)
 
 # ================= фигуры автоматики =================
 def _rows(sid, specs):
@@ -474,18 +485,27 @@ def psu(tag, kind):
 def term(tag, label=''):
     sid = fig('term.svg'); return Dev(tag, sid, {'a': (0.5, 0.076, 'top'), 'b': (0.5, 0.924, 'bot')}, label=label)
 
-def layout(rails, order, X0, top0, bottom):
+def gap_sizes(n, total, need, m_top=58, m_bot=54, step=5):
+    """высоты промежутков: каждому — сколько нужно полос (с прошлого прохода), остаток поровну"""
+    if not need: return [total / n] * n
+    want = [m_top + m_bot + step * (need.get(g, 0) + 1) for g in range(n)]
+    extra = total - sum(want)
+    if extra < 0:
+        k = total / sum(want); return [w * k for w in want]
+    return [w + extra / n for w in want]
+
+def layout(rails, order, X0, top0, bottom, lx=70, need=None):
     """раскладка реек разной высоты; промежутки делятся поровну"""
     hs = [max(d.h for d in rails[r]) for r in order]
-    gap = (bottom - top0 - sum(hs)) / (len(order) + 1)
-    ry, slots, y, xmax = {}, {}, top0 + gap, 0
+    gs = gap_sizes(len(order) + 1, bottom - top0 - sum(hs), need, 60, 56)
+    ry, slots, y, xmax = {}, {}, top0 + gs[0], 0
     for i, r in enumerate(order):
-        ry[r] = (y, hs[i]); x = X0 + 70; slots[i] = []
+        ry[r] = (y, hs[i]); x = X0 + lx; slots[i] = []
         for j, d in enumerate(rails[r]):
             if j and getattr(d, 'slot_before', False): slots[i].append(x + 9); x += 18
             d.place(x, y + (hs[i] - d.h) / 2); x += d.w + 1
-        xmax = max(xmax, x); y += hs[i] + gap
-    gaps = [(ry[r][0] - gap, ry[r][0]) for r in order] + [(ry[order[-1]][0] + hs[-1], ry[order[-1]][0] + hs[-1] + gap)]
+        xmax = max(xmax, x); y += hs[i] + gs[i + 1]
+    gaps = [(ry[r][0] - gs[i], ry[r][0]) for i, r in enumerate(order)] + [(ry[order[-1]][0] + hs[-1], ry[order[-1]][0] + hs[-1] + gs[-1])]
     def gap_of(yy, side):
         for i, r in enumerate(order):
             if ry[r][0] - 2 <= yy <= ry[r][0] + ry[r][1] + 2: return i if side == 'top' else i + 1
@@ -503,137 +523,154 @@ def make_slot_for(slots):
         return x + (k % 3 - 1) * 5
     return slot_for
 
-def ext_wire(router, g, x_edge, term_pt, col, mark_t, label, width=3.4, lab_dy=0):
+def ext_wire(router, g, x_edge, term_pt, col, mark_t, label, width=3.4, lab_dy=0, right=False):
     """провод «с другого листа»: от края стойки по полосе к клемме"""
     x, y, sd = term_pt
-    ly = router.lane(g, x_edge, x); router.lane(g, x_edge, x); router.lane(g, x_edge - 400, x_edge - 300)
+    ly = router.lane(g, x_edge, x); router.lane(g, x_edge, x); router.lane(g, x_edge, x)
     d = rpath([(x_edge, ly), (x, ly), (x, y)])
     s = f'<path d="{d}" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="{width + 1.6}"/><path d="{d}" fill="none" stroke="{col}" stroke-width="{width}"/>'
-    s += f'<path d="M{x_edge:.1f} {ly - 6:.1f}l-12 6l12 6z" fill="{col}"/>'
+    s += f'<path d="M{x_edge + (-12 if right else 0):.1f} {ly:.1f}l12 -6v12z" fill="{col}"/>' if right else f'<path d="M{x_edge:.1f} {ly - 6:.1f}l-12 6l12 6z" fill="{col}"/>'
     s += ferrule(x, y, sd, col, mark_t)
-    if label: s += f'<text x="{x_edge - 16:.1f}" y="{ly + 4 + lab_dy:.1f}" font-size="11" text-anchor="end" fill="#333">{esc(label)}</text>'
+    if label: s += f'<text x="{x_edge + (8 if right else -16):.1f}" y="{ly + 4.5 + lab_dy:.1f}" font-size="13" text-anchor="{"start" if right else "end"}" fill="#333">{esc(label)}</text>'
     return s
 
 # ================= ЛИСТ 2б: автоматика =================
-def sheet2b():
+RELAYS = [  # (реле, общий COM, автомат, фаза, [(канал, нагрузка)])
+    ('R1', 'COM1', 'QF51', 'B', [('K1', 'люстра, малый зал'), ('K2', 'люстра, большой зал'), ('K3', 'люстра у входа')]),
+    ('R1', 'COM2', 'QF52', 'C', [('K4', 'трек Flarity (БП)'), ('K5', 'вывеска'), ('K6', 'гирлянда')]),
+    ('R2', 'COM1', 'QF53', 'A', [('K1', 'подвесы Mound, гр. 1'), ('K2', 'подвесы Mound, гр. 2'), ('K3', 'подвесы Mound, гр. 3')]),
+    ('R2', 'COM2', 'QF54', 'B', [('K4', 'бра, переход'), ('K5', 'бра, колонны'), ('K6', 'ступеньки')]),
+    ('R3', 'COM1', 'QF55', 'C', [('K1', 'неон за панелью'), ('K2', 'зеркало, с/у'), ('K3', 'свет, с/у')]),
+    ('R3', 'COM2', 'QF56', 'A', [('K4', 'свет, кладовая')]),
+]
+SWITCHES = [('1', 'кухня 1'), ('2', 'кухня 2'), ('3', 'бар 1'), ('4', 'бар + вход, гр. 1'), ('5', 'бар + вход, гр. 2'), ('6', 'вход 1'), ('7', 'вход 2'), ('8', 'резерв')]
+
+def sheet2b(need=None):
     global PT
-    PT = 0.95; _SYM.clear(); sh = Sheet()
+    PT = 1.04; _SYM.clear(); sh = Sheet()
+    GREEN = {'#d9d9d9': '#a5d6a7', '#bfbfbf': '#81c784', '#a6a6a6': '#66bb6a', '#ffffff': '#e8f5e9'}
     rails = {}
     pe = [nbar('PE1', 'PE'), nbar('PE2', 'PE')]
-    for d in pe: d.sid = fig('ekf_blk_s.svg', tint={'#d9d9d9': '#a5d6a7', '#bfbfbf': '#81c784', '#a6a6a6': '#66bb6a', '#ffffff': '#e8f5e9'})
+    for d in pe: d.sid = fig('ekf_blk_s.svg', tint=GREEN)
     rails[1] = pe
-    x24 = [term(f'X24:{i}', str(i)) for i in range(1, 5)]
-    x1 = [term(f'X1:{i}', str(i)) for i in range(1, 21)]
-    x1[0].slot_before = True
+    nch = sum(len(c) for *_, c in RELAYS)
+    x1 = [term(f'X1:{i}', str(i)) for i in range(1, nch + len(SWITCHES) + 2)]
     nb = dblock('N1', 'N', 'N1'); nb.slot_before = True
-    rails[2] = x24 + x1 + [nb]
+    rails[2] = x1 + [nb]
     u = [psu('U1', '480'), psu('U2', '480'), psu('U3', '480')]
-    x2 = [term(f'X2:{i}', str(i)) for i in range(1, 5)]; x2[0].slot_before = True
-    rails[3] = u + x2
-    D = [wb(f'D{i}', 'led') for i in range(1, 7)]; R = [wb(f'R{i}', 'mr6c') for i in range(1, 5)]
+    rails[3] = u
+    D = [wb(f'D{i}', 'led') for i in range(1, 7)]; R = [wb(f'R{i}', 'mr6c') for i in range(1, 4)]
     R[0].slot_before = True
     rails[4] = D + R
-    u4 = psu('U4', '75'); ups = wb('UPS', 'ups'); w7 = wb('WB7', 'wb7'); x3 = [term(f'X3:{i}', str(i)) for i in range(1, 5)]
-    m1 = wb('M1', 'mcm8'); r5 = wb('R5', 'mr6c')
-    ups.slot_before = True; w7.slot_before = True; x3[0].slot_before = True; m1.slot_before = True; r5.slot_before = True
-    rails[5] = [u4, ups, w7] + x3 + [m1, r5]
+    x3 = [term(f'X3:{i}', str(i)) for i in range(1, 5)]
+    w7 = wb('WB7', 'wb7'); m1 = wb('M1', 'mcm8'); r4 = wb('R4', 'mr6c'); ups = wb('UPS', 'ups'); u4 = psu('U4', '75')
+    w7.slot_before = True; ups.slot_before = True
+    rails[5] = x3 + [w7, m1, r4, ups, u4]
+    T_ = {d.tag: d for r in rails.values() for d in r}
     order = [1, 2, 3, 4, 5]
-    X0 = 380
-    ry, slots, gaps, gap_of, xmax = layout(rails, order, X0, 170, H - 120)
-    rx0, rx1 = X0 - 40, xmax + 470
-    router = Router(gaps, (X0 + 40, 7), (xmax + 30, 7)); router.mid = 0; router.m_top = 58; router.m_bot = 54
+    X0 = 300; LX = 230
+    ry, slots, gaps, gap_of, xmax = layout(rails, order, X0, 190, H - 90, lx=LX, need=need)
+    rx0, rx1 = X0 - 40, xmax + 230
+    router = Router(gaps, (X0 + LX - 26, 7), (xmax + 30, 7)); router.mid = 0; router.m_top = 60; router.m_bot = 56; router.g0_top = 40
+    router.rail_ext = [(min(d.x for d in rails[r]), max(d.x + d.w for d in rails[r])) for r in order]
     router.slot_for = make_slot_for(slots)
     railc = [ry[r][0] + ry[r][1] / 2 for r in order]
-    body = rack(rx0, rx1, 150, gaps[-1][1] - 40, railc)
-    T_ = {d.tag: d for r in rails.values() for d in r}
-    ext = ''
-    # --- 230 В с листа 2а: БП U1–U3 (QF10–QF12), U4 (QF50); N — XN3; PE — шина PE ---
-    gL = gap_of(u[0].t('L')[1], 'bot')
+    body = rack(rx0, rx1, 160, gaps[-1][1] - 30, railc)
+    ext = ''; XE = rx1 + 4
+    # --- 230 В с листа 2а — справа (сторона силовых) ---
     for i, (q, ph) in enumerate([('QF10', 'A'), ('QF11', 'B'), ('QF12', 'C')]):
-        ext += ext_wire(router, gL, rx0 - 4, u[i].t('L'), WC[ph], q, f'{q} (л. 2а) → U{i + 1}', lab_dy=0)
-    sh.wire(nb.t('o5'), u[0].t('N'), WC['N'], 'N', 'N'); sh.wire(nb.t('o6'), u[1].t('N'), WC['N'], 'N', 'N'); sh.wire(nb.t('o7'), u[2].t('N'), WC['N'], 'N', 'N')
-    g2 = gap_of(nb.t('IN')[1], 'top')
-    ext += ext_wire(router, g2, rx0 - 4, nb.t('IN'), WC['N'], 'N', 'N от XN3 (л. 2а)')
-    gU4 = gap_of(u4.t('L')[1], 'bot')
-    ext += ext_wire(router, gU4, rx0 - 4, u4.t('L'), WC['A'], 'QF50', 'QF50 (л. 2а) → U4')
+        ext += ext_wire(router, gap_of(u[i].t('L')[1], 'bot'), XE, u[i].t('L'), WC[ph], q, f'{q} (л. 2а) → U{i + 1}', right=True)
+    ext += ext_wire(router, gap_of(u4.t('L')[1], 'bot'), XE, u4.t('L'), WC['A'], 'QF50', 'QF50 (л. 2а) → U4', right=True)
+    ext += ext_wire(router, gap_of(nb.t('IN')[1], 'top'), XE, nb.t('IN'), WC['N'], 'N', 'N от XN3 (л. 2а)', right=True)
+    ext += ext_wire(router, 0, XE, pe[0].t('IN'), WC['PE'], 'PE', 'PE от XPE1 (л. 2а)', right=True)
+    for i, d in enumerate(u):
+        sh.wire(nb.t(['o5', 'o6', 'o7'][i]), d.t('N'), WC['N'], 'N', 'N')
     sh.wire(nb.t('o4'), u4.t('N'), WC['N'], 'N', 'N')
     for i, d in enumerate(u + [u4]):
-        sh.wire(d.t('PE'), pe[i // 2].t(['o1', 'o2', 'o3', 'o4'][i % 2 * 2]), WC['PE'], 'PE', 'PE', width=2.6)
-    ext += ext_wire(router, 0, rx0 - 4, pe[0].t('IN'), WC['PE'], 'PE', 'PE от XPE (л. 2а)')
+        sh.wire(d.t('PE'), pe[i // 2].t(['o1', 'o3'][i % 2]), WC['PE'], 'PE', 'PE', width=2.6)
     sh.wire(pe[0].t('i3'), pe[1].t('IN'), WC['PE'], 'PE', 'PE')
-    # --- 24 В ленты: U1→D1,D2; U2→D3,D4; U3→D5,D6 (силовые 2,5 мм²) ---
+    # --- 24 В лент: U1→D1,D2; U2→D3,D4; U3→D5,D6 (справа, силовые) ---
     for i in range(3):
         for j, dd in enumerate(D[2 * i: 2 * i + 2]):
-            sh.wire(u[i].t('+V' if j == 0 else '+V2'), dd.t('V+'), WC['24'], f'+U{i + 1}', '+24', width=3.4)
-            sh.wire(u[i].t('-V' if j == 0 else '-V2'), dd.t('GND'), WC['0V'], f'-U{i + 1}', '0V', width=3.4)
+            sh.wire(u[i].t('+V' if j == 0 else '+V2'), dd.t('V+'), WC['24'], f'+U{i + 1}', '+24', width=3.4, via='R')
+            sh.wire(u[i].t('-V' if j == 0 else '-V2'), dd.t('GND'), WC['0V'], f'-U{i + 1}', '0V', width=3.4, via='R')
     # --- питание автоматики: U4 → UPS → WB7 ---
     sh.wire(u4.t('+V'), ups.t('Vin'), WC['24'], '+24', '+24'); sh.wire(u4.t('-V'), ups.t('GND'), WC['0V'], '0V', '0V')
     sh.wire(ups.t('Vout'), w7.t('V1+'), WC['24'], '+24', '+24'); sh.wire(ups.t('GND2'), w7.t('GND'), WC['0V'], '0V', '0V')
-    # --- RS-485-1 шлейфом: WB7 → M1 → R5 → R4…R1 → D6…D1 (V+/GND/A/B, у WB-LED — только A/B/GND) ---
-    chain = [w7, m1, r5] + R[::-1] + D[::-1]
-    pins = lambda d, first=False: (['Vout1', 'GND1', 'A', 'B'] if d is w7 else ['V+', 'GND', 'A', 'B'])
+    # --- RS-485-1 шлейфом по ЛЕВОЙ стороне: WB7 → M1 → R4 → R3 → R2 → R1 → D6 … D1 ---
+    chain = [w7, m1, r4] + R[::-1] + D[::-1]
+    pins = lambda d: (['Vout1', 'GND1', 'A', 'B'] if d is w7 else ['V+', 'GND', 'A', 'B'])
     for a_, b_ in zip(chain, chain[1:]):
         pa, pb = pins(a_), pins(b_)
-        led = b_ in D
         for k, (nm, col) in enumerate(zip(['V+', 'GND', 'A', 'B'], [WC['24'], WC['0V'], WC['RA'], '#bdbdbd'])):
-            if led and nm == 'V+': continue
-            if led and nm == 'GND' and a_ in D: continue
-            sh.wire(a_.t(pa[k]), b_.t(pb[k]), col, '', '', width=2.0)
-    # --- RS-485-2: датчики WB-MSW в зале — через клеммы X3 ---
+            if b_ in D and nm == 'V+': continue
+            if b_ in D and nm == 'GND' and a_ in D: continue
+            sh.wire(a_.t(pa[k]), b_.t(pb[k]), col, '', '', width=2.0, via='L')
+    # --- RS-485-2: датчики WB-MSW — через клеммы X3 (слева) ---
     for i, (nm, col) in enumerate(zip(['Vout2', 'GND2', 'AL', 'BH'], [WC['24'], WC['0V'], WC['RA'], '#bdbdbd'])):
-        sh.wire(w7.t(nm), x3[i].t('b'), col, '', '', width=2.0)
-        sh.stub(x3[i].t('a'), col, ['+24', '0V', 'A', 'B'][i])
-    # --- реле: COM от автоматов освещения (л. 2а), выходы K → клеммы X1 → люстры ---
-    relmap = [('R1', 'COM1', 'K1', 'QF51', 'B', 'малый зал'), ('R1', 'COM2', 'K4', 'QF52', 'C', 'большой зал'), ('R2', 'COM1', 'K1', 'QF53', 'A', 'Flarity (БП трека)'),
-              ('R2', 'COM2', 'K4', 'QF54', 'B', 'вход'), ('R3', 'COM1', 'K1', 'QF55', 'C', 'вывеска'), ('R3', 'COM2', 'K4', 'QF56', 'A', 'гирлянда')]
-    gR = gap_of(R[0].t('K1')[1], 'top')
-    for i, (rr, com, k, q, ph, name) in enumerate(relmap):
+        sh.wire(w7.t(nm), x3[i].t('b'), col, '', '', width=2.0, via='L')
+        sh.stub(x3[i].t('a'), col, ['+24', 'GND', 'A', 'B'][i], 'к WB-MSW' if i == 0 else '')
+    # --- реле: COM ← автоматы освещения (л. 2а), K → клеммы X1 → нагрузки ---
+    gR = gap_of(R[0].t('K1')[1], 'top'); n = 0
+    for rr, com, q, ph, chs in RELAYS:
         dv = T_[rr]
-        ext += ext_wire(router, gR, rx0 - 4, dv.t(com), WC[ph], q, f'{q} (л. 2а) → {rr}.{com}', width=2.6, lab_dy=0)
-        sh.wire(dv.t(k), x1[i].t('b'), WC[ph], f'{rr}.{k}', f'{rr}.{k}', width=2.6)
-        sh.stub(x1[i].t('a'), WC[ph], f'{rr}.{k}', name)
-    # --- WB-MCM8: выключатели через клеммы X1:9…X1:16 ---
-    ins = ['1', '2', '3', '4', '5', '6', '7', '8']
-    names = ['кухня 1', 'кухня 2', 'бар 1', 'бар+вход гр.1', 'бар+вход гр.2', 'вход 1', 'вход 2', 'бар 2']
-    for i, (inp, nm) in enumerate(zip(ins, names)):
-        sh.wire(m1.t(inp), x1[8 + i].t('b'), WC['SIG'], f'M1.{inp}', f'IN{inp}', width=1.8)
-        sh.stub(x1[8 + i].t('a'), WC['SIG'], f'IN{inp}', nm)
-    sh.wire(m1.t('iG1'), x1[16].t('b'), WC['0V'], 'iGND', 'iGND', width=1.8); sh.stub(x1[16].t('a'), WC['0V'], 'iGND', 'общий выключ.')
-    # --- WB-LED выходы → ленты MIX (вверх из шкафа) ---
-    zones = [('стойки', 'окна'), ('стойки 2', 'бар низ'), ('бар верх', 'плинтус бар'), ('плинтус зал', ''), ('резерв', ''), ('резерв', '')]
+        ext += ext_wire(router, gR, XE, dv.t(com), WC[ph], q, f'{q} (л. 2а) → {rr}.{com}', width=2.6, right=True)
+        for k, name in chs:
+            sh.wire(dv.t(k), x1[n].t('b'), WC[ph], f'{rr}.{k}', f'{rr}.{k}', width=2.6, via='R')
+            sh.stub(x1[n].t('a'), WC[ph], f'{rr}.{k}', name); n += 1
+    # --- WB-MCM8: выключатели через X1 (сигнальные — слева) ---
+    for i, (inp, nm) in enumerate(SWITCHES):
+        sh.wire(m1.t(inp), x1[n + i].t('b'), WC['SIG'], f'M1.{inp}', f'IN{inp}', width=1.8, via='L')
+        sh.stub(x1[n + i].t('a'), WC['SIG'], f'IN{inp}', nm)
+    ng = n + len(SWITCHES)
+    sh.wire(m1.t('iG1'), x1[ng].t('b'), WC['0V'], 'iGND', 'iGND', width=1.8, via='L'); sh.stub(x1[ng].t('a'), WC['0V'], 'iGND', 'общий выключателей')
+    # --- WB-LED → ленты MIX (вверх из шкафа) ---
     for i, dd in enumerate(D):
         sh.stub(dd.t('+'), WC['24'], f'+D{i + 1}')
-        for ch in '1234':
-            sh.stub(dd.t(ch), '#ff9800' if ch in '13' else '#4fc3f7', f'D{i + 1}.{ch}')
+        for ch in '1234': sh.stub(dd.t(ch), '#ff9800' if ch in '13' else '#4fc3f7', f'D{i + 1}.{ch}')
     # --- отрисовка ---
-    w_s, f_s = render_wires(sh, router, gap_of)
+    w_s, f_s = render_wires(sh, router, gap_of); LAST['need'] = dict(router.need); LAST['over'] = getattr(router, 'overflow', 0)
     devs = ''.join(d.svg() for r in rails.values() for d in r)
     for i, r in enumerate(order):
-        body += f'<text x="{X0 - 70}" y="{railc[i] + 6:.0f}" font-size="15" fill="#555" text-anchor="end">Рейка {r}</text>'
+        body += f'<text x="{X0 - 70}" y="{railc[i] + 7:.0f}" font-size="19" fill="#555" text-anchor="end">Рейка {r}</text>'
+    yl = gaps[0][0] + 16
+    body += f'<text x="{rx0 + 60}" y="{yl}" font-size="19" font-weight="bold" fill="#f9a825">◀ RS-485, 24 В модулей, выключатели — левая сторона</text>'
+    body += f'<text x="{rx1 - 60}" y="{yl}" font-size="19" font-weight="bold" fill="#c62828" text-anchor="end">230 В и питание лент — правая сторона ▶</text>'
     body += devs + w_s + ext + f_s
-    tx = rx1 + 60
-    rows = [(['+24 / 0V', 'питание 24 В (U1–U4, WB-UPS)', 'красный / чёрный'], '#ffebee'), (['A / B', 'RS-485 (шлейф 4 провода с V+ и GND)', 'жёлтый / белый'], '#fffde7'),
+    tx = rx1 + 240
+    rows = [(['+24 / 0V', 'питание 24 В (U1–U4, WB-UPS)', 'красный / чёрный'], '#ffebee'), (['A / B', 'RS-485 (шлейф: V+, GND, A, B)', 'жёлтый / белый'], '#fffde7'),
             (['IN1–IN8', 'входы WB-MCM8 ← клавишные выключатели', 'фиолетовый'], '#f3e5f5'), (['D*.1…4', 'выходы WB-LED → ленты MIX (WW / CW)', 'оранжевый / голубой'], '#fff3e0'),
-            (['R*.K*', 'выходы реле 230 В → люстры, вывеска, гирлянда', 'цвет фазы'], '#eeeeee')]
-    tb, ye = table(tx, 214, [('Маркер', 140), ('Цепь', 520), ('Цвет', 230)], rows, fs=15, rh=24)
-    body += f'<text x="{tx}" y="200" font-size="22" font-weight="bold">Цепи автоматики</text>' + tb
-    rows2 = [([q, f'{rr}.{k}', f'X1:{i + 1}', name], CS.PHF[ph]) for i, (rr, com, k, q, ph, name) in enumerate(relmap)]
-    rows2 += [(['—', f'M1.{inp}', f'X1:{9 + i}', 'выключатель: ' + nm], '#f3e5f5') for i, (inp, nm) in enumerate(zip(ins, names))]
-    tb2, ye2 = table(tx, ye + 40, [('Автомат', 110), ('Канал', 110), ('Клемма', 110), ('Нагрузка / вход', 560)], rows2, fs=15, rh=24)
-    body += f'<text x="{tx}" y="{ye + 30}" font-size="20" font-weight="bold">Реле и входы → клеммник X1</text>' + tb2
-    note, _ = CS.notes_box(tx, ye2 + 60, 900, 'Обратить внимание', [
-        'WB-MR6C v.2: каналы K1–K3 имеют общий COM1, K4–K6 — COM2. Шесть разных автоматов на одни COM не завести, поэтому каждая нагрузка — на свой COM: R1.K1/K4, R2.K1/K4, R3.K1/K4. Сверить с фактическим монтажом.',
-        'Каждый NDR-480-24 питает два WB-LED (по 2 провода 2,5 мм² на диммер); минусы БП U1–U3 и GND шины RS-485 объединены через GND диммеров — так и должно быть, иначе помехи по RS-485.',
-        'Шлейф RS-485-1: WB7 → M1 → R5 → R4…R1 → D6…D1. Модули реле и MCM8 питаются 24 В по этому же шлейфу от WB-UPS; WB-LED — от своих БП (V+ шлейфа к ним не заводить). На D1 — терминатор 120 Ом.',
-        'RS-485-2 — отдельная линия к восьми WB-MSW в зале через клеммы X3 (витая пара, A/B + 24 В/GND).',
-        'Проходные выключатели бар/вход — параллельно на один вход MCM8 (IN4, IN5), общий провод — iGND через X1:17.',
-        'Клеммник X24 и X2 — назначение по фото не определяется (24 В распределение / резерв) — уточнить.'], fs=16)
+            (['R*.K*', 'выходы реле 230 В → светильники', 'цвет фазы'], '#eeeeee')]
+    cw = [('Маркер', 190), ('Цепь', 700), ('Цвет', 300)]
+    tb, ye = table(tx, 226, cw, rows, fs=22, rh=35)
+    body += f'<text x="{tx}" y="208" font-size="28" font-weight="bold">Цепи автоматики</text>' + tb
+    rows2 = []; n = 0
+    for rr, com, q, ph, chs in RELAYS:
+        for k, name in chs:
+            rows2.append(([q, f'{rr}.{com}', f'{rr}.{k}', f'X1:{n + 1}', name], CS.PHF[ph])); n += 1
+    rows2.append((['—', '—', 'R3.K5–K6, R4', '—', 'резерв'], '#ffffff'))
+    for i, (inp, nm) in enumerate(SWITCHES): rows2.append((['—', 'M1', f'IN{inp}', f'X1:{n + i + 1}', 'выключатель: ' + nm], '#f3e5f5'))
+    tb2, ye2 = table(tx, ye + 64, [('Автомат', 135), ('Общий', 150), ('Канал', 200), ('Клемма', 135), ('Нагрузка / вход', 570)], rows2, fs=22, rh=35)
+    body += f'<text x="{tx}" y="{ye + 48}" font-size="28" font-weight="bold">Реле и входы → клеммник X1</text>' + tb2
+    note, _ = CS.notes_box(tx, ye2 + 70, W - tx - 80, 'Примечания', [
+        'Линии RS-485 не вести рядом с силовыми кабелями: разделить пучки по разным сторонам шкафа. На схеме RS-485, питание модулей 24 В и провода выключателей проложены по левой стороне, а провода 230 В и питание лент — по правой. Ввод кабелей RS-485 выполнить с противоположной стороны от вводного кабеля и трёхфазных выводов.',
+        'Шлейф RS-485-1 вести последовательно: WB7 → M1 → R4 → R3 → R2 → R1 → D6 … D1, без ответвлений «звездой». На последнем устройстве линии (D1) установить терминатор 120 Ом. Модули реле и WB-MCM8 питаются 24 В по этому же шлейфу от WB-UPS; к диммерам WB-LED провод V+ шлейфа не подключать, так как они питаются от своих блоков.',
+        'К датчикам WB-MSW подвести отдельную линию кабеля данных RS-485-2. Линии A/B вести кабелем витая пара Cat6 F/UTP или аналогом. Линии питания (24+, GND) вне щита вести кабелем КПСнг(А)-FRLS 1×2×0,75.',
+        'Линии питания для светодиодной подсветки 24+ и 24− CV вести кабелем КГВВнг(А)-LS 2×1,5 или негорючим аналогом, если не указано иное. Сечение кабеля для светодиодной ленты рассчитать, опираясь на фактическую мощность отрезка, и согласовать с инженером.',
+        'Каждый блок питания NDR-480-24 питает два диммера WB-LED. Минус блока и GND шины RS-485 объединяются через клемму GND диммера — так и должно быть, разъединять их не нужно.',
+        'У WB-MR6C v.2 каналы K1–K3 подключены к общей клемме COM1, а K4–K6 — к COM2. Поэтому каждый автомат освещения питает тройку каналов одного реле (QF51 → R1.COM1, QF52 → R1.COM2 и далее по таблице). Реле R4 и каналы R3.K5–K6 оставлены в резерве.',
+        'Проходные выключатели бара и входа подключить параллельно на один вход WB-MCM8 (IN4, IN5), общий провод — на клемму iGND через X1. Напряжение 230 В на входы WB-MCM8 не подавать: модуль рассчитан только на сухие контакты.'], fs=24)
     body += note
     defs = ''.join(v[0] for v in _SYM.values())
-    return frame(body, 'Лист 2б. Монтажная схема щита — автоматика Wiren Board', 'Рейки 1–5: шина PE, клеммники, БП Mean Well, WB-LED, WB-MR6C, WB7, WB-UPS, WB-MCM8; провода, наконечники, маркировка', '2б', 5, defs)
+    return frame(body, 'Лист 2б. Монтажная схема щита — автоматика Wiren Board', 'Рейки 1–5: шина PE, клеммник X1, БП Mean Well, WB-LED, WB-MR6C, WB7, WB-UPS, WB-MCM8; провода, наконечники, маркировка', 3, 5, defs)
 
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
-    open(os.path.join(out, 'cafe-2a.svg'), 'w').write(sheet2a())
-    open(os.path.join(out, 'cafe-2b.svg'), 'w').write(sheet2b())
+    for name, fn in [('2a', sheet2a), ('2b', sheet2b)]:
+        svg = fn(); need = LAST['need']
+        for _ in range(3):                      # промежутки по числу нужных полос → перерисовать
+            svg = fn(need); need = {g: max(need.get(g, 0), v) for g, v in LAST['need'].items()}
+            if not LAST['over']: break
+        print(name, 'перегрузка полос:', LAST['over'])
+        open(os.path.join(out, f'cafe-{name}.svg'), 'w').write(svg)
     print('ok')
