@@ -206,7 +206,7 @@ def walk(pg, el, st, root, media):
     for ch in list(el):
         if tag != 'text': walk(pg, ch, st, root, media)
 
-def build(out, svgs, base, page='A3', root='.', names=None, masters=True, windows=False):
+def build(out, svgs, base, page='A3', root='.', names=None, masters=True, windows=True):   # windows.xml обязателен — без него Visio не открывает файл (проверено заказчиком)
     media = []; pages = []
     for i, s in enumerate(svgs):
         r = ET.fromstring(open(s, encoding='utf-8').read() if os.path.exists(s) else s)
