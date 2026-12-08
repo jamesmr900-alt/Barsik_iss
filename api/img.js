@@ -1,6 +1,6 @@
 // Vercel: картинки образцов игры «Найди похожий» с сайтов других производителей (data/ext-refs.json).
 // Сайты часто не отдают картинки на чужие страницы (защита от хотлинка) — берём их сервером. Только перечисленные хосты и только изображения.
-const HOSTS = ['odeonlightrussia.ru', 'crystallux.ru', 'loftdesigne.ru', 'lampsshop.ru', 'arlight.ru'];
+const HOSTS = ['odeonlightrussia.ru', 'crystallux.ru', 'loftdesigne.ru', 'lampsshop.ru', 'arlight.ru', 'energo-store.ru'];
 export async function GET(req) {
   const u = new URL(req.url).searchParams.get('u') || '';
   let t; try { t = new URL(u); } catch (e) { return new Response('bad url', { status: 400 }); }
