@@ -231,9 +231,11 @@
     if (!sizes.length) return { error: 'В системе нет шинопроводов' };
     // отдельные линии (не соединённые между собой): lines: [{runs:[м], L, T, X, w}] — у каждой своё питание; без lines — одна линия из runs
     const lines = (o.lines && o.lines.length ? o.lines : [{ runs: o.runs, L: o.L, T: o.T, X: o.X }])
-      .map(l => ({ runs: (l.runs || (l.length ? [l.length] : [])).map(Number).filter(v => v > 0), L: +l.L || 0, T: +l.T || 0, X: +l.X || 0, w: +l.w || 0, name: l.name || '', circle: +l.circle || 0 })).filter(l => l.runs.length || l.circle);
+      .map(l => ({ runs: (l.runs || (l.length ? [l.length] : [])).map(Number).filter(v => v > 0), L: +l.L || 0, T: +l.T || 0, X: +l.X || 0, w: +l.w || 0, name: l.name || '', closed: !!l.closed, circle: +l.circle || 0 })).filter(l => l.runs.length || l.circle);
     if (!lines.length) return { error: 'Укажите длины линий трека' };
-    const runs = lines.flatMap(l => l.runs), nL = lines.reduce((t, l) => t + l.L, 0), nT = lines.reduce((t, l) => t + l.T, 0), nX = lines.reduce((t, l) => t + l.X, 0);
+    const runs = lines.flatMap(l => l.runs), nL = lines.reduce((t, l) => t + l.L, 0),
+      // замкнутый контур: блок в начале цепи передаёт питание через угловые коннекторы питания до последнего угла — последний угол только механический (прямоугольник: 4 угловых, 3 угловых питания)
+      nLpow = lines.reduce((t, l) => t + (l.closed && l.L > 0 ? l.L - 1 : l.L), 0), nT = lines.reduce((t, l) => t + l.T, 0), nX = lines.reduce((t, l) => t + l.X, 0);
     const used = {}; let joins = 0, cut = [];
     runs.forEach(r => { let rem = r, n = 0;
       const TOL = 0.08;   // ±8 см: 2060 мм по проекту = шинопровод 2 м (+ торцевые заглушки), не 2 м + 1 м
@@ -273,7 +275,7 @@
       const pcFlex = (re, not) => { const all = parts.filter(x => ['комплектующие', 'аксессуар'].includes(MT.kind(x)) && re.test(nameOf(x)) && !/ввод|радиус/i.test(nameOf(x)) && !(not && not.test(nameOf(x))));
         const f = byColor(all.filter(x => /гибк/i.test(nameOf(x)))); return pickTier(f.length && f.some(x => colorOk(x, col)) ? f : byColor(all), 'бюджет'); };
       add(pc(/коннектор\s+питания\s+прям|прям[а-я]*\s+коннектор\s+питания/i), joins, 'питание через стык (к каждому прямому коннектору)', 'Прямой коннектор питания в системе не найден — без него соседний отрезок шинопровода не получит питание.');
-      add(pcFlex(/коннектор\s+питания\s+углов|углов[а-я]*\s+коннектор\s+питания/i, /внутренн/i), nL, 'питание через угол (к каждому угловому коннектору)', 'Угловой коннектор питания в системе не найден — проверьте, как передать питание через угол.');
+      add(pcFlex(/коннектор\s+питания\s+углов|углов[а-я]*\s+коннектор\s+питания/i, /внутренн/i), nLpow, lines.some(l => l.closed) ? 'питание через угол (замкнутый контур: на 1 меньше углов — последний угол только механический)' : 'питание через угол (к каждому угловому коннектору)', 'Угловой коннектор питания в системе не найден — проверьте, как передать питание через угол.');
       add(pc(/коннектор\s+питания\s+[тt]-?\s*образн|[тt]-?\s*образн[а-я]*\s+коннектор\s+питания/i), nT, 'питание через Т-соединение', 'Т-образный коннектор питания в системе не найден.');
     }
     add(pick(/[хx]-образн/i, /питани/i), nX, 'X-соединения', 'X-коннектор в системе не найден.');
@@ -355,13 +357,13 @@
     let g;
     if (shape === 'Г') g = { runs: [a, b], L: 1 };
     else if (shape === 'П') g = { runs: [a, b, c], L: 2 };
-    else if (shape === 'квадрат' || shape === 'прямоугольник') g = { runs: [a, b, a, b], L: 4 };
+    else if (shape === 'квадрат' || shape === 'прямоугольник') g = { runs: [a, b, a, b], L: 4, closed: true };
     else if (shape === 'Т') g = { runs: [a, b, c], T: 1 };            // перекладина из двух частей + ножка
     else if (shape === 'крест') g = { runs: [a, b, c, d], X: 1 };      // 4 луча от X-коннектора
     else if (shape === 'круг') g = { runs: [], circle: a > 20 ? a : a * 1000 };   // диаметр, мм
     else g = { runs: [a] };
     g = Object.assign({ L: 0, T: 0, X: 0 }, g);
-    g.lines = Array.from({ length: Math.max(1, +count || 1) }, () => ({ runs: g.runs.slice(), L: g.L, T: g.T, X: g.X, circle: g.circle }));
+    g.lines = Array.from({ length: Math.max(1, +count || 1) }, () => ({ runs: g.runs.slice(), L: g.L, T: g.T, X: g.X, closed: !!g.closed, circle: g.circle }));
     return g;
   }
   /** Что умеет система: углы, Т, крест, круглые шинопроводы (диаметры, мм). */
