@@ -206,7 +206,7 @@ def walk(pg, el, st, root, media):
     for ch in list(el):
         if tag != 'text': walk(pg, ch, st, root, media)
 
-def build(out, svgs, base, page='A3', root='.', names=None, masters=True, windows=True):   # windows.xml обязателен — без него Visio не открывает файл (проверено заказчиком)
+def build(out, svgs, base, page='A3', root='.', names=None, masters=True, windows=True, raw=None):   # windows.xml обязателен — без него Visio не открывает файл (проверено заказчиком)
     media = []; pages = []
     for i, s in enumerate(svgs):
         r = ET.fromstring(open(s, encoding='utf-8').read() if os.path.exists(s) else s)
@@ -251,7 +251,8 @@ def build(out, svgs, base, page='A3', root='.', names=None, masters=True, window
         pxml.append(f"<Page ID='{i}' NameU='Page-{i + 1}' Name='{q(nm)}'><PageSheet LineStyle='0' FillStyle='0' TextStyle='0'><Cell N='PageWidth' V='{f(pg.pw)}'/><Cell N='PageHeight' V='{f(pg.ph)}'/>"
                     f"<Cell N='ShdwOffsetX' V='0.1181102362204724'/><Cell N='ShdwOffsetY' V='-0.1181102362204724'/><Cell N='PageScale' V='0.03937007874015748' U='MM'/><Cell N='DrawingScale' V='0.03937007874015748' U='MM'/><Cell N='DrawingSizeType' V='0'/><Cell N='DrawingScaleType' V='0'/><Cell N='InhibitSnap' V='0'/><Cell N='UIVisibility' V='0'/><Cell N='ShdwType' V='0'/><Cell N='DrawingResizeType' V='1'/><Cell N='PrintPageOrientation' V='{2 if pg.pw > pg.ph else 1}'/></PageSheet><Rel r:id='rId{i + 1}'/></Page>")
         prel.append(f'<Relationship Id="rId{i + 1}" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page{i + 1}.xml"/>')
-        zout.writestr(f'visio/pages/page{i + 1}.xml', f"<?xml version='1.0' encoding='utf-8' ?><PageContents {VNS}><Shapes>{''.join(pg.shapes)}</Shapes></PageContents>")
+        rs, rc = (raw or {}).get(i, ('', ''))
+        zout.writestr(f'visio/pages/page{i + 1}.xml', f"<?xml version='1.0' encoding='utf-8' ?><PageContents {VNS}><Shapes>{''.join(pg.shapes)}{rs}</Shapes>{'<Connects>' + rc + '</Connects>' if rc else ''}</PageContents>")
         if pg.rels:
             zout.writestr(f'visio/pages/_rels/page{i + 1}.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                           + ''.join(f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/sch{n}.{ext}"/>' for rid, n, ext in pg.rels) + '</Relationships>')
