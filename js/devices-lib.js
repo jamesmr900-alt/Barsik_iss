@@ -17,9 +17,9 @@ window.MT_DEV = {
   '721018': { title: 'Диммер DALI TRIAC (DIN)', face: 'maytoni/721018.png', w: 70, terms: [
     { id: 'N', side: 'top', at: 0.2 }, { id: 'L', side: 'top', at: 0.8 }, { id: 'OUT', side: 'bottom', at: 0.15 }, { id: 'N2', label: 'N', side: 'bottom', at: 0.4 },
     { id: 'DA1', label: 'DA', side: 'bottom', at: 0.65 }, { id: 'DA2', label: 'DA', side: 'bottom', at: 0.88 }] },
-  '721019': { title: 'Диммер DALI / Push-dim TRIAC', face: 'maytoni/721019.png', w: 210, terms: [
+  '721019': { title: 'Диммер DALI / Push-dim TRIAC', face: 'maytoni/721019.png', w: 250, terms: [
     { id: 'OUT', side: 'bottom', at: 0.08 }, { id: 'L', side: 'bottom', at: 0.18 }, { id: 'L2', label: 'L', side: 'bottom', at: 0.27 }, { id: 'N', side: 'bottom', at: 0.36 }, { id: 'N2', label: 'N', side: 'bottom', at: 0.45 },
-    { id: 'DA1', label: 'DA', side: 'left', at: 0.55 }, { id: 'DA2', label: 'DA', side: 'left', at: 0.68 }] },
+    { id: 'DA1', label: 'DA', side: 'top', at: 0.12 }, { id: 'DA2', label: 'DA', side: 'top', at: 0.24 }] },
   '721021': { title: 'Релейный модуль DALI 4×12A', face: 'maytoni/721021.png', w: 210, terms: [
     { id: 'R1a', label: '1', side: 'top', at: 0.07 }, { id: 'R1b', label: '1', side: 'top', at: 0.15 }, { id: 'R2a', label: '2', side: 'top', at: 0.27 }, { id: 'R2b', label: '2', side: 'top', at: 0.35 },
     { id: 'R3a', label: '3', side: 'top', at: 0.47 }, { id: 'R3b', label: '3', side: 'top', at: 0.55 }, { id: 'R4a', label: '4', side: 'top', at: 0.67 }, { id: 'R4b', label: '4', side: 'top', at: 0.75 },
