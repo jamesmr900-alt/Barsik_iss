@@ -8,6 +8,11 @@
   const FONT = "Arial, 'DejaVu Sans', sans-serif";
   let ARL = null;   // библиотека Arlight: артикул → файл (только по прямой просьбе)
   fetch(BASE + 'index.json').then(r => r.json()).then(j => { ARL = j.arlight || {}; }).catch(() => { ARL = {}; });
+  // Wiren Board: УГО из базы AutoCAD Electrical производителя (scripts/import_wirenboard.mjs) — точные клеммы, рядом фото модуля
+  let WB = null; const WBA = {};
+  const wbn = s => String(s || '').toUpperCase().replace(/^WIREN\s*BOARD\s*/, 'WB').replace(/[\s._\/-]+/g, '');
+  fetch(BASE + 'wirenboard/index.json').then(r => r.json()).then(j => { WB = j; for (const [k, v] of Object.entries(j)) for (const n of [k, v.model]) { const a = wbn(n); if (!WBA[a]) WBA[a] = k; const b = a.replace(/V\d+(\d|\.\d+)*$/, ''); if (b !== a && !WBA[b]) WBA[b] = k; } }).catch(() => { WB = {}; });
+  const wbKey = art => { if (!WB || !art) return null; const a = wbn(art); return WBA[a] || WBA[a.replace(/V\d+(\d|\.\d+)*$/, '')] || (/^WB|^WBIO/.test(a) ? null : WBA['WB' + a]) || null; };
   const SIZES = {};   // размеры картинок лицевых панелей
   function faceSize(file) {
     if (SIZES[file]) return SIZES[file];
@@ -24,9 +29,9 @@
   const PHOTOS = {};   // артикул светильника → data URL фото (preload)
 
   /* ---------- цвета проводов ---------- */
-  const COL = { L: '#8b4513', Lout: '#e53935', push: '#22b14c', N: '#1565c0', PE: '#2e7d32', da1: '#ff4fa3', da2: '#26b5f0', plus: '#e53935', minus: '#111', p48: '#e0a800', cw: '#4fc3f7', ww: '#ff9800',
+  const COL = { L: '#8b4513', Lout: '#e53935', push: '#22b14c', rsA: '#e0b000', rsB: '#8d8d8d', N: '#1565c0', PE: '#2e7d32', da1: '#ff4fa3', da2: '#26b5f0', plus: '#e53935', minus: '#111', p48: '#e0a800', cw: '#4fc3f7', ww: '#ff9800',
     r: '#e53935', g: '#43a047', b: '#1e88e5', w: '#9e9e9e', data: '#2e7d32', clk: '#1565c0', eth: '#607d8b', ctl: '#ff8c00', other: '#555' };
-  const KIND_RU = { L: 'L', Lout: 'L out (на нагрузку)', push: 'Push L (от кнопки)', N: 'N', PE: 'PE', da1: 'DALI', da2: 'DALI', plus: '+', minus: '−', p48: '+48В', cw: 'CW', ww: 'WW', data: 'DATA', clk: 'CLK', eth: 'Ethernet', ctl: 'управление' };
+  const KIND_RU = { L: 'L', Lout: 'L out (на нагрузку)', push: 'Push L (от кнопки)', rsA: 'RS-485 A', rsB: 'RS-485 B', N: 'N', PE: 'PE', da1: 'DALI', da2: 'DALI', plus: '+', minus: '−', p48: '+48В', cw: 'CW', ww: 'WW', data: 'DATA', clk: 'CLK', eth: 'Ethernet', ctl: 'управление' };
   function kindOf(label, idx) {
     const s = String(label || '').toUpperCase().replace(/\s/g, '');
     if (/^OUT\d?$|^LOUT$|^L-?OUT$/.test(s)) return 'Lout';
@@ -66,6 +71,17 @@
     const lib = DEV[up] || DEV[art], gen = DT[up] || DT[art];
     const RU = { luminaire: 'Светильник', strip: 'Лента', neon: 'Неон', track: 'Трек', psu: 'Блок питания', button: 'Кнопка', breaker: 'Автомат', contactor: 'Контактор', sensor: 'Датчик', module: 'Модуль' };
     const o = { id: d.id, art, d, label: d.label || (lib && lib.title) || (gen && gen.title) || (cat && cat.n) || RU[d.type] || '', terms: [], brand: d.brand || 'MAYTONI' };
+    const wk = !lib && wbKey(art);
+    if (wk && (!d.type || d.type === 'module' || d.type === 'box')) {
+      const S = WB[wk], sc = d.scale || 3.2, [x0, y0, x1, y1] = S.bb;
+      Object.assign(o, { type: 'wbsym', sym: S, sc, w: Math.round((x1 - x0) * sc), h: Math.round((y1 - y0) * sc), art: S.model, label: d.label || '', brand: 'Wiren Board' });
+      const used = {};
+      o.terms = S.terms.map(t => { let id = t.label; used[id] = (used[id] || 0) + 1; if (used[id] > 1) id = id + '#' + used[id];
+        const at = t.side === 'top' || t.side === 'bottom' ? (t.x - x0) / (x1 - x0) : (y1 - t.y) / (y1 - y0); const L = t.label.toUpperCase(), k = /^A(\/L)?$/.test(L) ? 'rsA' : /^B(\/H)?$/.test(L) ? 'rsB' : /^V\+$|^VIN$|^VOUT$|^5VOUT$|^5V$/.test(L) ? 'plus' : /^I?GND$/.test(L) ? 'minus' : /^L\d?$|^COM\d?$|^C\d?$/.test(L) ? 'L' : /^N\d?$/.test(L) ? 'N' : L === 'PE' ? 'PE' : /^(K|O|NO|NC)\d*$/.test(L) ? 'Lout' : null;
+        return { id, label: t.label, side: t.side, at, n: t.n, k }; });
+      if (S.photo && d.photo !== false) { const ph = Math.min(o.h, 260), pw = Math.round(ph * (S.pw || 400) / (S.ph || 560)); o.ph = { w: pw, h: ph, href: BASE + S.photo }; }
+      o.count = +d.count || 1; return o;
+    }
     let type = d.type || (lib ? 'face' : gen ? (gen.panel ? 'panel' : gen.sensor ? 'sensor' : gen.psu ? 'psu' : 'module') : '');
     if (!type && cat) { const k = window.MT.kind ? MT.kind(cat) : ''; type = /блок питания/.test(k) ? 'psu' : /лента/.test(k) ? 'strip' : /трековый|шинопровод/.test(k) ? 'luminaire' : /светильник|встраиваем|накладн|подвес|настен|потолоч|прожектор|линейн/.test(k + ' ' + (cat.n || '').toLowerCase()) ? 'luminaire' : 'module'; }
     if (!type) type = 'box';
@@ -118,6 +134,22 @@
     const { x, y, w, h } = o; let g = '';
     const shadow = o.count > 1 ? [2, 1].map(k => `<rect x="${x + k * 8}" y="${y - k * 8}" width="${w}" height="${h}" fill="#ddd" stroke="#999"/>`).join('') : '';
     g += shadow;
+    if (o.type === 'wbsym') {
+      const S = o.sym, sc = o.sc, [x0, , , y1] = S.bb, X = v => (x + (v - x0) * sc).toFixed(1), Y = v => (y + (y1 - v) * sc).toFixed(1);
+      let d = '';
+      for (const p of S.g) {
+        if (p[0] === 'L') d += `M${X(p[1])} ${Y(p[2])}L${X(p[3])} ${Y(p[4])}`;
+        else if (p[0] === 'C') g += `<circle cx="${X(p[1])}" cy="${Y(p[2])}" r="${(p[3] * sc).toFixed(1)}" fill="none" stroke="#222" stroke-width="1.2"/>`;
+        else if (p[0] === 'A') { const [, cx, cy, r, a0, a1] = p; let da = a1 - a0; if (da < 0) da += 2 * Math.PI; const sx = cx + r * Math.cos(a0), sy = cy + r * Math.sin(a0), ex = cx + r * Math.cos(a1), ey = cy + r * Math.sin(a1);
+          g += `<path d="M${X(sx)} ${Y(sy)}A${(r * sc).toFixed(1)} ${(r * sc).toFixed(1)} 0 ${da > Math.PI ? 1 : 0} 0 ${X(ex)} ${Y(ey)}" fill="none" stroke="#222" stroke-width="1.2"/>`; }
+      }
+      g += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/><path d="${d}" fill="none" stroke="#222" stroke-width="1.2" stroke-linecap="round"/>`;
+      for (const t of S.t) { const fs = Math.max(8, Math.min(18, t[3] * sc * 0.95)), rot = t[4] ? ` transform="rotate(${(-t[4] * 180 / Math.PI).toFixed(1)} ${X(t[1])} ${Y(t[2])})"` : '';
+        g += `<text x="${X(t[1])}" y="${Y(t[2])}" font-size="${fs.toFixed(1)}"${t[5] === 1 ? ' text-anchor="middle"' : t[5] === 2 ? ' text-anchor="end"' : ''}${rot} fill="#111"${/^WB|^WIREN|^WBIO/i.test(t[0]) ? ' font-weight="bold"' : ''}>${esc(t[0])}</text>`; }
+      for (const t of o.terms) { const p = termPos(o, t); g += `<circle cx="${(p.x - p.dir[0] * TERM).toFixed(1)}" cy="${(p.y - p.dir[1] * TERM).toFixed(1)}" r="2.6" fill="#222"/><path d="M${(p.x - p.dir[0] * TERM).toFixed(1)} ${(p.y - p.dir[1] * TERM).toFixed(1)}L${p.x.toFixed(1)} ${p.y.toFixed(1)}" stroke="#222" stroke-width="1.2"/>`; }
+      if (o.ph) g += `<image href="${o.ph.href}" x="${x + w + 18}" y="${y}" width="${o.ph.w}" height="${o.ph.h}" preserveAspectRatio="xMidYMid meet"/>`;
+      return g;
+    }
     if (o.face) g += `<image href="${BASE + o.face}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none"/><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#222" stroke-width="1"/>`;
     else if (o.type === 'module' || o.type === 'box' && o.art) {
       g += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="#111" stroke="#000"/>`;
@@ -226,7 +258,9 @@
     return s;
   }
   function boxesOf(o) {   // занятые прямоугольники устройства с подписями (для проводов и подписей проводов)
-    const hd = headOf(o), nm = nameOf(o), cx = o.x + o.w / 2, out = [{ x0: o.x - 4, y0: o.y - 4, x1: o.x + o.w + 4, y1: o.y + o.h + 4 }];
+    const hd = headOf(o), nm = nameOf(o), cx = o.x + o.w / 2, ts = sd => o.terms.some(t => t.side === sd) ? TERM + 5 : 4;
+    const out = [{ x0: o.x - ts('left'), y0: o.y - ts('top'), x1: o.x + o.w + ts('right'), y1: o.y + o.h + ts('bottom') }];   // с клеммами: провод не идёт вплотную по концам клемм
+    if (o.ph) out.push({ x0: o.x + o.w + 12, y0: o.y - 4, x1: o.x + o.w + 24 + o.ph.w, y1: o.y + o.ph.h + 4 });
     if (hd.lines.length) out.push({ x0: hd.x - 4, y0: hd.y - hd.h - 2, x1: hd.x + hd.w + 4, y1: hd.y + 5 });
     if (nm.h) out.push({ x0: cx - nm.w / 2 - 4, y0: nm.y - 16, x1: cx + nm.w / 2 + 4, y1: nm.y + nm.h - 10 });
     return out;
@@ -238,7 +272,7 @@
     const anyPos = devs.some(o => o.d.x != null && o.d.y != null);
     const rows = {};
     devs.forEach((o, i) => { const r = o.d.row != null ? +o.d.row : anyPos ? 0 : Math.floor(i / 4); o.row = r; (rows[r] = rows[r] || []).push(o); });
-    const padX = o => (o.terms.some(t => t.side === 'left') ? 70 : 24) + (o.type === 'mains' ? 50 : 0), padR = o => (o.terms.some(t => t.side === 'right') ? 70 : 24) + (o.type === 'arrow' ? 190 : 0);
+    const padX = o => (o.terms.some(t => t.side === 'left') ? 70 : 24) + (o.type === 'mains' ? 50 : 0), padR = o => (o.terms.some(t => t.side === 'right') ? 70 : 24) + (o.type === 'arrow' ? 190 : 0) + (o.ph ? o.ph.w + 30 : 0);
     const slot = o => { const hd = headOf(o), nm = nameOf(o); return Math.max(padX(o) + o.w + padR(o), hd.w + (hd.x - (o.x || 0)) + padX(o) + 30, nm.w + 50); };
     let y = 150; const widths = [];
     const keys = Object.keys(rows).map(Number).sort((a, b) => a - b);
@@ -390,7 +424,7 @@
       if (A.err || B.err) { errors.push(`лист ${n}: провод ${w.from} → ${w.to}: ${A.err || B.err}`); return; }
       if (A.bus && B.bus) { errors.push(`лист ${n}: провод ${w.from} → ${w.to}: шина с шиной не соединяется`); return; }
       if (A.bus) [A, B] = [B, A];
-      let kind = w.kind || kindOf(A.t.label);
+      let kind = w.kind || A.t.k || (B.t && B.t.k) || kindOf(A.t.label);
       if (kind === 'other') kind = kindOf(A.t.id);
       if (kind === 'other' && B.t) kind = kindOf(B.t.label) === 'other' ? kindOf(B.t.id) : kindOf(B.t.label);
       if (kind === 'other' && B.bus) kind = B.bus.kind;
@@ -550,6 +584,8 @@ ${frames}<g>${wires}</g>${devG}${labels}${foot}${stamp}</svg>`;
   function library(opts = {}) {
     const out = Object.entries(DEV).map(([a, d]) => ({ article: a, title: d.title, look: 'лицевая панель', terminals: d.terms.map(t => t.id + (t.label && t.label !== t.id ? `(${t.label})` : '') + '@' + t.side) }))
       .concat(Object.entries(DT).map(([a, d]) => ({ article: a, title: d.title, look: d.panel ? 'панель' : 'чёрный модуль MAYTONI', terminals: termsFrom(d.terms).map(t => t.id + '@' + t.side) })));
+    if (WB && (opts.wirenboard || opts.all)) Object.values(WB).forEach(S => { const u = {}; out.push({ article: S.model, look: 'УГО Wiren Board + фото', terminals: S.terms.map(t => { u[t.label] = (u[t.label] || 0) + 1; return t.label + (u[t.label] > 1 ? '#' + u[t.label] : '') + '@' + t.side; }) }); });
+    else if (WB) out.push({ wirenboard: Object.keys(WB).length + ' модулей Wiren Board (УГО производителя, точные клеммы): ' + [...new Set(Object.values(WB).map(S => S.model))].join(', ') + ' — клеммы: scheme_library {wirenboard: true}' });
     if (opts.allow_arlight && ARL) out.push({ arlight: Object.keys(ARL).length + ' лицевых панелей Arlight (артикул → картинка); клеммы задавай в terms' });
     return out;
   }
