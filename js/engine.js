@@ -19,19 +19,21 @@
   /* Фото: медиабанк Maytoni (media.maytoni.ru, индекс data/media/index.json) или локальные миниатюры data/img.
      Для <img> — прямая ссылка; для canvas/PDF (нужен CORS) — через прокси /api/media на сайте, локально — data/img. */
   const MEDIA_HOST = 'https://media.maytoni.ru/';
-  let MEDIA = null, mediaP = null;
+  let MEDIA = null, mediaP = null, EXTRA = [];
   const localImg = x => x && x.i ? (root.MT_IMG_BASE || '') + 'data/img/' + String(x.a).replace(/[^A-Za-z0-9._-]/g, '_') + '.jpg' : null;
   const hosted = () => typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname) && !/github\.io$/.test(location.hostname);
   const mediaOf = a => MEDIA && a ? MEDIA[a] || MEDIA[String(a).toUpperCase()] || null : null;
   const mediaUrl = (path, size) => path ? (size === 'raw' ? MEDIA_HOST + 'raw/' : MEDIA_HOST + (size || 'thumb') + '/') + path : null;
   const viaProxy = u => u && hosted() ? '/api/media?u=' + encodeURIComponent(u) : null;
   function loadMedia() {
-    if (!mediaP) mediaP = fetch((root.MT_IMG_BASE || '') + 'data/media/index.json' + (root.ASSET_V ? '?v=' + root.ASSET_V : '')).then(r => r.ok ? r.json() : {}).then(j => {
+    const q = 'data/media/index.json' + (root.ASSET_V ? '?v=' + root.ASSET_V : '');   // сначала свой файл (он есть и в артефакте, где чужие адреса закрыты), потом с сайта
+    if (!mediaP) mediaP = fetch(q).then(r => r.ok ? r : Promise.reject()).catch(() => fetch((root.MT_IMG_BASE || '') + q)).then(r => r.ok ? r.json() : {}).then(j => {
       MEDIA = j || {};
       for (const x of CAT) { const m = MEDIA[x.a]; if (m) { if (!x.n && m.n) x.n = m.n; if (m.p) x.mi = 1; } }   // названия Freya и др. из медиабанка
       // Freya, которых нет в каталоге: добавить (без цены) — для подбора по фото
-      const add = []; for (const a in MEDIA) { const m = MEDIA[a]; if (m.b === 'Freya' && m.p && !get(a)) add.push({ a, n: m.n, se: m.s, g: 'Catalog', st: 'нет в прайсе 2026', mi: 1 }); }
-      if (add.length) addItems(add);
+      // Maytoni и Freya из медиабанка, которых нет в каталоге (новинки вне прайса): добавить без цены — для игры «Найди похожий» и подбора по фото
+      const add = []; for (const a in MEDIA) { const m = MEDIA[a]; if ((m.b === 'Freya' || m.b === 'Maytoni') && m.p && !get(a)) add.push({ a, n: m.n, se: m.s, g: 'Catalog', st: 'нет в прайсе 2026', mi: 1, media: 1 }); }
+      if (add.length) { addItems(add); EXTRA = add; }
       return MEDIA; }).catch(() => (MEDIA = {}));
     return mediaP;
   }
@@ -619,7 +621,7 @@
     return { zone, R, norm: nr, fixture: fx, profile: pr, cur, v1, alt };
   }
 
-  const MT = { loadMedia, mediaOf, mediaUrl, viaProxy, get media() { return MEDIA; }, addItems, parseIES, parsePhotometry, articleFromName, addPhotometry, setPhotometry, photometryFor, get photometry() { return PHOT; }, imgOf, detectKind, features, setCatalog, loadCatalog, get, search, kind, cls, inPrice, NORMS, normFor, beamCurve, parseLDT, normalize, zoneFlux, fwhm,
+  const MT = { loadMedia, mediaOf, mediaUrl, viaProxy, get media() { return MEDIA; }, get extra() { return EXTRA; }, addItems, parseIES, parsePhotometry, articleFromName, addPhotometry, setPhotometry, photometryFor, get photometry() { return PHOT; }, imgOf, detectKind, features, setCatalog, loadCatalog, get, search, kind, cls, inPrice, NORMS, normFor, beamCurve, parseLDT, normalize, zoneFlux, fwhm,
     lorFor, beamFor, utilization, estimate, layout, pointGrid, falseColor, SOURCES, sourceList, pickSource, analogs, priceKP,
     kpToXlsx, kpFromSheet, fixtureProfile, checkZone, parseSpec, analogsBySpec, sheetToLines, get catalog() { return CAT; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = MT; else root.MT = MT;

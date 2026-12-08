@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Maytoni · Найди похожий</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23111%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22%23b08d57%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/app.css?v=202612041232">
+<link rel="stylesheet" href="css/app.css?v=202612080755">
 <style>
 /* Игра «Найди похожий»: пользователи без ИИ пополняют общую память аналогов Барсика.
    Образец — светильник каталога, 4 варианта другой серии того же типа; выбор пишется в ту же базу, что и выбор в чате Барсика. */
@@ -79,14 +79,18 @@
     <div id="lookOut" class="mute" style="margin-top:8px">Здесь видно, какие артикулы выбирали как похожие на заданный — без ИИ, по ответам пользователей.</div>
   </section>
 </main>
-<script src="js/config.js?v=202612041232"></script>
-<script src="js/engine.js?v=202612041232"></script>
-<script src="js/analogs.js?v=202612041232"></script>
+<script src="js/config.js?v=202612080755"></script>
+<script src="js/engine.js?v=202612080755"></script>
+<script src="js/analogs.js?v=202612080755"></script>
 <script>
 {
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const CATS = [['Люстры и подвесы', ['подвесной']], ['Бра', ['настенный']], ['Потолочные', ['потолочный']], ['Настольные и торшеры', ['настольный', 'напольный']], ['Встраиваемые, треки, ленты', ['встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер']], ['Все', null]];
+  const CATS = [['Люстры и подвесы', ['подвесной']], ['Бра', ['настенный']], ['Потолочные', ['потолочный']], ['Настольные и торшеры', ['настольный', 'напольный']], ['Встраиваемые, треки, ленты', ['встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер']], ['Уличные', ['уличный']], ['Все', null]];
+  // уличный свет — отдельная категория: и образцы, и варианты Maytoni только уличные (в остальных категориях уличных нет)
+  const OUTRX = /уличн|ландшафт|грунтов|фасадн|садово-парк|архитектурн/i;
+  const isOut = x => x.g === 'Outdoor' || OUTRX.test((x.t || '') + ' ' + (x.n || ''));
+  const gk = x => isOut(x) ? 'уличный' : MT.kind(x);
   let EXT = [], POOL = [];      // POOL — весь каталог другого производителя без подборки (data/ext-pool.json)      // товары других производителей с подобранными аналогами (data/ext-refs.json) — на сайте показываются через /api/img
   // картинка образца: сначала напрямую с сайта (быстрее; Odeon медленно отвечает серверу Vercel), при ошибке — через прокси /api/img
   const extImg = u => /^(localhost|127\.)/.test(location.hostname) ? u : '/api/img?u=' + encodeURIComponent(u);
@@ -104,7 +108,7 @@
   const words = x => ((x.n || '') + ' ' + (x.t || '')).toLowerCase().replace(/ё/g, 'е');
   // признаки образца — те же слова, которыми Барсик описывает фото (тип, цвет, материал, форма, размер)
   function tagsOf(x) {
-    const w = words(x), t = [MT.kind(x), x.t, x.col].filter(Boolean);
+    const w = words(x), t = [gk(x), x.t, x.col].filter(Boolean);
     MATS.forEach(m => { if (w.includes(m)) t.push(m); });
     const d = x.dm || x.wd || x.l; if (d) t.push(d < 300 ? 'маленький' : d < 600 ? 'средний' : 'большой');
     if (/e14/i.test(w)) t.push('e14'); if (/e27/i.test(w)) t.push('e27'); if (/gu10/i.test(w)) t.push('gu10'); if (/led|-l\d/i.test(w + ' ' + x.a)) t.push('led');
@@ -113,11 +117,12 @@
   const sim = (a, b) => { const A = new Set(ANALOGS.toks(tagsOf(a))), B = ANALOGS.toks(tagsOf(b)); const i = B.filter(x => A.has(x)).length; return i / (new Set([...A, ...B]).size || 1); };
   const seriesOf = x => (x.se || (MT.mediaOf(x.a) || {}).s || x.a.split('-')[0]).toLowerCase();
   let PHS = null;   // в артефакте — только артикулы, у которых есть фото в пакетах
-  const okMay = x => !/^TRA(?!.*DR)|^O-|^TRX|^TFC/.test(x.a) && x.g !== 'Outdoor' && !/комплектующ|аксессуар|адаптер|заглушк|коннектор|рассеивател|крепл|текстильн|уличн/i.test((x.t || '') + ' ' + (x.n || '')) && (PHS ? PHS.has(x.a) : (x.i || MT.mediaOf(x.a))) && (MT.inPrice(x) || /^FR/.test(x.a)) && ['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер'].includes(MT.kind(x));
+  const okMay = x => !/^TRA(?!.*DR)|^O-|^TRX|^TFC/.test(x.a) && !/комплектующ|аксессуар|адаптер|заглушк|коннектор|рассеивател|крепл|текстильн|розетк|аккумулят/i.test((x.t || '') + ' ' + (x.n || '')) && !(isOut(x) && /профил|лент|блок/i.test(x.t || x.n || ''))
+    && (PHS ? PHS.has(x.a) : (x.i || MT.mediaOf(x.a))) && (MT.inPrice(x) || /^FR/.test(x.a)) && ['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер', 'уличный'].includes(gk(x));
   function buildPool() {
-    if (!fullPool.length) fullPool = MT.catalog.filter(okMay);
+    if (!fullPool.length) fullPool = [...MT.catalog, ...(MT.extra || [])].filter(okMay);   // + новинки Freya из медиабанка (нет в прайсе)
     const kinds = CATS[cat][1];
-    pool = buildPool.cur = fullPool.filter(x => !kinds || kinds.includes(MT.kind(x)));
+    pool = buildPool.cur = fullPool.filter(x => !kinds || kinds.includes(gk(x)));
   }
   // fixed — образец набора дня: варианты строятся детерминированно (Math.random подменён на генератор от даты и образца), без «что выбирали люди» — у всех одинаковые
   async function pickExt(fromPool, fixed) {
@@ -128,7 +133,7 @@
     const KEQ = { 'потолочный': ['потолочный', 'накладной'], 'накладной': ['накладной', 'потолочный'] }, ks = KEQ[r.kind] || [r.kind];
     const seed = (r.seed || []).map(a => MT.get(a)).filter(Boolean).slice(0, 3);
     const voted = fixed ? [] : (await ANALOGS.similarTo('ext:' + r.id)).map(v => MT.get(v.article)).filter(Boolean).slice(0, 2);
-    const q = new Set(ANALOGS.toks([r.name, r.desc], r.kind)), same = pool.filter(x => ks.includes(MT.kind(x)));
+    const q = new Set(ANALOGS.toks([r.name, r.desc], r.kind)), same = pool.filter(x => ks.includes(gk(x)));
     const sc = same.map(x => [x, ANALOGS.toks(tagsOf(x)).filter(w => q.has(w)).length + Math.random() * 0.9]).sort((a, b) => b[1] - a[1]).map(z => z[0]);
     const items = [], have = new Set(), used = new Set();
     const add = (x, force) => { if (items.length >= 4 || have.has(x.a)) return; const se = seriesOf(x); if (!force && used.has(se)) return; have.add(x.a); used.add(se); items.push(x); };
@@ -152,35 +157,19 @@
   }
   async function pickRound() {
     if (RATED() && USER && DAILY.length && !FREE) { const d = await dailyRound(); if (d) return d; }
-    // образец — только товар другого производителя (курируемые ext-refs ~15%, остальное — пул сайтов); варианты — Maytoni.
-    // Раунды «Maytoni к Maytoni» — только если образцов других производителей нет (артефакт: чужие картинки там не грузятся)
-    if (EXT.length || POOL.length) {
-      for (let t = 0; t < 12; t++) { const e = await pickExt(!(EXT.length && (!POOL.length || Math.random() < 0.15))); if (e) return e; }
-      return null;
-    }
-    for (let tries = 0; tries < 40; tries++) {
-      const ref = pool[Math.floor(Math.random() * pool.length)]; if (!ref) return null;
-      const same = pool.filter(x => MT.kind(x) === MT.kind(ref) && seriesOf(x) !== seriesOf(ref));
-      if (same.length < 6) continue;
-      // 2 самых близких по признакам, 1 из первой тридцатки, 1 случайный того же типа — чтобы был выбор, а не подсказка
-      const scored = same.map(x => [x, sim(ref, x) + Math.random() * 0.08]).sort((a, b) => b[1] - a[1]);
-      const used = new Set(), out = [], take = x => { const s = seriesOf(x); if (used.has(s)) return false; used.add(s); out.push(x); return true; };
-      for (const [x] of scored) { if (out.length >= 2) break; take(x); }
-      for (let k = 0; k < 30 && out.length < 3; k++) take(scored[Math.floor(Math.random() * Math.min(30, scored.length))][0]);
-      for (let k = 0; k < 60 && out.length < 4; k++) take(same[Math.floor(Math.random() * same.length)]);
-      if (out.length < 4) continue;
-      return { ref, items: out.sort(() => Math.random() - 0.5) };
-    }
+    // образец — только товар другого производителя (курируемые ext-refs ~15%, остальное — пул сайтов); варианты — Maytoni и Freya.
+    // Раундов «Maytoni к Maytoni» нет: если образцов другого производителя в категории нет — сообщение
+    for (let t = 0; t < 24; t++) { const e = await pickExt(!(EXT.length && (!POOL.length || Math.random() < 0.15))); if (e) return e; }
     return null;
   }
   const img = a => `<div class="gm-im" data-ph="${esc(a)}"><i>фото…</i></div>`;
   async function fill(root) { await Promise.all([...root.querySelectorAll('[data-ph]')].map(async el => { const u = await ANALOGS.photo(el.dataset.ph); el.innerHTML = u ? `<img alt="" src="${esc(u)}">` : '<i>нет фото</i>'; })); }
   async function round() {
     lock = false; cur = await pickRound(); meBar(); if (round.wasDaily !== !!(cur && cur.daily)) { round.wasDaily = !!(cur && cur.daily); cats(); }
-    if (!cur) { $('#play').innerHTML = '<p>В этой категории мало товаров с фото — выберите другую.</p>'; return; }
+    if (!cur) { $('#play').innerHTML = (ANALOGS.BUNDLE && CATS[cat][1] && CATS[cat][1].includes('уличный') ? '<p>Уличные образцы других производителей пока есть только на сайте barsikiss.vercel.app (фото чужих сайтов в артефакт не грузятся). Выберите другую категорию.</p>' : '<p>В этой категории пока нет образцов других производителей с фото — выберите другую.</p>'); return; }
     const r = cur.ref, E = cur.ext;
     const st = dayState(), badge = cur.daily ? `<div style="margin-bottom:6px"><span class="gm-day">Набор дня · ${Math.min(st.done.length + 1, DAILY.length)} из ${DAILY.length}</span> <span class="mute" style="font-size:12px">одинаковый для всех — по нему считаются проценты и Match</span></div>` : '';
-    const refBox = E ? `<div class="gm-ref">${badge}<h2 style="font-size:16px">${esc(E.name.split(':')[0])}</h2><div class="mute">${esc(E.desc || '')}</div><div class="gm-im"><img alt="" referrerpolicy="no-referrer" src="${esc(E.img)}" data-px="${esc(extImg(E.img))}" onerror="if(this.dataset.px&&this.src!==new window.URL(this.dataset.px,location.href).href){this.src=this.dataset.px}else{this.replaceWith(Object.assign(document.createElement('i'),{textContent:'фото не загрузилось'}))}"></div>
+    const refBox = E ? `<div class="gm-ref">${badge}<h2 style="font-size:16px">${esc(E.name.split(':')[0])}</h2><div class="mute">${esc(E.desc || '')}</div>${ANALOGS.BUNDLE ? `<div class="gm-im" data-ph="ext:${esc(E.id)}"><i>фото…</i></div>` : `<div class="gm-im"><img alt="" referrerpolicy="no-referrer" src="${esc(E.img)}" data-px="${esc(extImg(E.img))}" onerror="if(this.dataset.px&&this.src!==new window.URL(this.dataset.px,location.href).href){this.src=this.dataset.px}else{this.replaceWith(Object.assign(document.createElement('i'),{textContent:'фото не загрузилось'}))}"></div>`}
       <div class="gm-src">Источник: <a href="${esc(E.url)}" target="_blank" rel="noopener">${esc(E.site)}</a></div></div>`
       : `<div class="gm-ref"><h2>${esc(r.a)}</h2><div class="mute">${esc((r.n || '').slice(0, 110))}</div>${img(r.a)}</div>`;
     $('#play').innerHTML = `<div class="gm-play">${refBox}
@@ -194,12 +183,16 @@
     fill($('#play'));
   }
   // «Свой вариант»: подсказки по артикулу / серии того же типа
+  // ищет по прайсу, новинкам Freya/Maytoni из медиабанка (нет в прайсе) и по названию серии; не нашлось — можно принять артикул как есть
   function suggest() {
-    const q = $('#own').value.trim().toLowerCase(); if (q.length < 2) { $('#sug').innerHTML = ''; return; }
-    const k = cur.ext ? cur.ext.kind : MT.kind(cur.ref);
-    const L = MT.catalog.filter(x => (MT.inPrice(x) || /^FR/.test(x.a)) && (x.a.toLowerCase().includes(q) || seriesOf(x).includes(q) || (x.n || '').toLowerCase().includes(q)))
-      .sort((a, b) => (MT.kind(b) === k) - (MT.kind(a) === k) || (b.a.toLowerCase().startsWith(q)) - (a.a.toLowerCase().startsWith(q))).slice(0, 8);
-    $('#sug').innerHTML = L.map(x => `<button data-own="${esc(x.a)}"><span class="gm-im" data-ph="${esc(x.a)}" style="width:44px;height:44px"></span><span><b>${esc(x.a)}</b><br><span class="mute">${esc((x.n || '').slice(0, 40))}</span></span></button>`).join('') || '<span class="mute">не нашёл — проверьте артикул</span>';
+    const raw = $('#own').value.trim(), q = raw.toLowerCase(); if (q.length < 2) { $('#sug').innerHTML = ''; return; }
+    const k = cur.ext ? cur.ext.kind : gk(cur.ref);
+    const L = [...MT.catalog, ...(MT.extra || [])].filter(x => (MT.inPrice(x) || /^FR/.test(x.a) || x.media) && (x.a.toLowerCase().includes(q) || seriesOf(x).includes(q) || (x.n || '').toLowerCase().includes(q)))
+      .sort((a, b) => (b.a.toLowerCase() === q) - (a.a.toLowerCase() === q) || (gk(b) === k) - (gk(a) === k) || (b.a.toLowerCase().startsWith(q)) - (a.a.toLowerCase().startsWith(q))).slice(0, 8);
+    const exact = L.some(x => x.a.toLowerCase() === q), art = /^[a-z0-9][a-z0-9.\-\/]{4,}$/i.test(raw) && /\d/.test(raw);
+    $('#sug').innerHTML = L.map(x => `<button data-own="${esc(x.a)}"><span class="gm-im" data-ph="${esc(x.a)}" style="width:44px;height:44px"></span><span><b>${esc(x.a)}</b>${x.media ? ' <span class="mute" style="font-size:11px">новинка</span>' : ''}<br><span class="mute">${esc((x.n || '').slice(0, 40))}</span></span></button>`).join('')
+      + (art && !exact ? `<button data-own="${esc(raw.toUpperCase())}" data-free="1"><span><b>Принять «${esc(raw.toUpperCase())}»</b><br><span class="mute">${L.length ? 'другой артикул' : 'нет в каталоге — запишу как есть'}</span></span></button>` : '')
+      || '<span class="mute">не нашёл — впишите артикул целиком (например FR6080CL-L92B)</span>';
     $('#sug').querySelectorAll('[data-own]').forEach(b => b.onclick = () => answer(-2, b.dataset.own)); fill($('#sug'));
   }
   function skip() { if (lock || !cur) return; if (cur.daily) { const st = dayState(); st.done.push(cur.ext.id); saveDay(st); } round(); }
@@ -221,7 +214,7 @@
     lock = true;
     const R = cur.ext;
     const ev = R ? { src: 'game', refArt: 'ext:' + R.id, ref: R.name.slice(0, 200), kind: R.kind, toks: ANALOGS.toks([R.name, R.desc], R.kind), shown: cur.items.map(x => x.a) }
-      : { src: 'game', refArt: cur.ref.a, ref: (cur.ref.n || '').slice(0, 200), kind: MT.kind(cur.ref), toks: ANALOGS.toks(tagsOf(cur.ref)), shown: cur.items.map(x => x.a) };
+      : { src: 'game', refArt: cur.ref.a, ref: (cur.ref.n || '').slice(0, 200), kind: gk(cur.ref), toks: ANALOGS.toks(tagsOf(cur.ref)), shown: cur.items.map(x => x.a) };
     if (own) { ev.chosen = own; ev.pos = 0; ev.own = true; }
     else if (i >= 0) { ev.chosen = cur.items[i].a; ev.pos = i + 1; const el = $(`.gm-c[data-i="${i}"]`); el && el.classList.add('gm-done'); } else ev.none = true;
     ANALOGS.record(ev);
@@ -315,7 +308,11 @@
   }
   document.querySelectorAll('[data-lb]').forEach(b => b.onclick = () => { lbTab = b.dataset.lb; document.querySelectorAll('[data-lb]').forEach(x => x.classList.toggle('on', x === b)); drawBoard(); });
   $('#lookGo').onclick = look; $('#lookIn').onkeydown = e => { if (e.key === 'Enter') look(); };
-  (async () => { await MT.loadCatalog('data/catalog.json'); await MT.loadMedia(); PHS = await ANALOGS.photoSet(); if (!ANALOGS.BUNDLE) { EXT = await ANALOGS.extRefs(); try { POOL = await (await fetch('data/ext-pool.json?v=' + (window.ASSET_V || ''))).json(); } catch (e) { } } buildPool(); cats();
+  (async () => { await MT.loadCatalog('data/catalog.json'); await MT.loadMedia(); PHS = await ANALOGS.photoSet();
+    EXT = await ANALOGS.extRefs(); try { POOL = await (await fetch('data/ext-pool.json?v=' + (window.ASSET_V || ''))).json(); } catch (e) { }
+    // артефакт не грузит картинки чужих сайтов: образцы — только те, чьё фото лежит в пакетах (ключ ext:<id>)
+    if (ANALOGS.BUNDLE) { const okE = r => PHS && PHS.has('ext:' + r.id); EXT = EXT.filter(okE); POOL = POOL.filter(okE); }
+    buildPool(); cats();
     if (RATED()) { buildDaily(); await syncDay(); meBar(); loadBoard(); if (!USER) { $('#play').innerHTML = '<p class="mute">Представьтесь, чтобы играть в рейтинг.</p>'; register(); return; } }
     round(); })();
 }
