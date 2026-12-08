@@ -171,6 +171,48 @@ window.ANALOGS = (() => {
     });
     return { shown: list.map(i => i.article), window: modal ? 'окно поверх страницы' : 'в чате', remembered: mem.slice(0, 4) };
   }
+  /** Выбор по очереди: одно окно, позиции идут одна за другой («1 из N»). Решения применяет страница — без запроса к модели.
+   *  positions: [{room, current, reference, kind, tags, items:[{article, why}]}]; current — артикул, который ассистент уже положил в КП.
+   *  opts: chatEl, onChoose(pos, article), onDone(results) — results: [{room, current, chosen, none?, skipped?}] */
+  async function queue(positions, opts = {}) {
+    const P = [];
+    for (const q of positions || []) {
+      let items = (q.items || []).filter(i => i && i.article && (!window.MT || MT.get(i.article)));
+      if (q.current && window.MT && MT.get(q.current) && !items.some(i => i.article === q.current)) items.unshift({ article: q.current, why: 'подобран ассистентом' });
+      if (items.length < 2) continue;
+      const { list } = await rank(items, q.tags, q.kind);
+      if (q.current && !list.some(i => i.article === q.current)) list[list.length - 1] = items.find(i => i.article === q.current);
+      P.push(Object.assign({}, q, { list }));
+    }
+    if (!P.length) return { error: 'нет позиций: у каждой нужно 2–4 артикула из каталога Maytoni' };
+    const chat = opts.chatEl, D = topDoc(), res = []; let k = 0;
+    styleIn(D); const root = D.createElement('div'); root.className = 'mtan-ov'; root.innerHTML = '<div class="mtan-box"></div>'; const box = root.firstChild;
+    const status = () => { if (!chat) return; styleIn(document);
+      chat.innerHTML = k < P.length ? `<div class="mtan-one" style="justify-content:space-between"><span>Выбор аналогов: позиция ${k + 1} из ${P.length}</span><button class="mtan-b mtan-gh" data-reopen>Открыть окно</button></div>`
+        : `<div class="mtan-one" style="display:block"><b>Выбор аналогов — готово</b>${res.map(r => `<div class="mtan-n">${esc(r.room || '')}: ${r.chosen && r.chosen !== r.current ? `${esc(r.current || '—')} → <b>${esc(r.chosen)}</b>` : r.none ? `ничего не подошло, оставлено ${esc(r.current || '—')}` : `оставлено ${esc(r.current || '—')}`}</div>`).join('')}</div>`;
+      const b = chat.querySelector('[data-reopen]'); if (b) b.onclick = () => { if (!root.isConnected) D.body.appendChild(root); }; };
+    const step = () => {
+      if (k >= P.length) { root.remove(); status(); opts.onDone && opts.onDone(res); return; }
+      const q = P[k];
+      box.innerHTML = `<div class="mtan-h"><b>Позиция ${k + 1} из ${P.length}${q.room ? ' · ' + esc(q.room) : ''}</b><span>${esc(q.reference || '')}${q.current ? ` · сейчас в КП: ${esc(q.current)}` : ''}</span><button class="mtan-b mtan-gh" data-close title="Закрыть — продолжить позже">✕</button></div>
+        <div class="mtan-g">${q.list.map((it, i) => card(it, window.MT && MT.get(it.article), i).replace('>Выбрать<', it.article === q.current ? '>Оставить (сейчас в КП)<' : '>Выбрать<')).join('')}</div>
+        <div class="mtan-f"><button class="mtan-b mtan-gh" data-none>Ничего не подходит</button>${P.length - k > 1 ? '<button class="mtan-b mtan-gh" data-rest>Оставить остальные как есть</button>' : ''}</div>`;
+      fillPhotos(box); status();
+    };
+    const ev = q => ({ ref: String(q.reference || '').slice(0, 200), kind: q.kind || '', toks: toks(q.tags, q.kind), shown: q.list.map(i => i.article) });
+    root.addEventListener('click', e => {
+      const t = e.target, q = P[k]; if (!q) return;
+      if (t === root || t.closest('[data-close]')) { root.remove(); return; }
+      const pick = t.closest('[data-pick]');
+      if (pick) { const a = pick.dataset.pick, e0 = ev(q);
+        record(Object.assign(e0, { chosen: a, pos: e0.shown.indexOf(a) + 1 }));
+        res.push({ room: q.room || '', current: q.current || '', chosen: a }); opts.onChoose && opts.onChoose(q, a); k++; step(); return; }
+      if (t.closest('[data-none]')) { record(Object.assign(ev(q), { none: true })); res.push({ room: q.room || '', current: q.current || '', none: true }); k++; step(); return; }
+      if (t.closest('[data-rest]')) { while (k < P.length) { res.push({ room: P[k].room || '', current: P[k].current || '', skipped: true }); k++; } step(); }
+    });
+    D.body.appendChild(root); step();
+    return { positions: P.map(q => ({ room: q.room || '', current: q.current || '', shown: q.list.map(i => i.article) })), window: 'окно поверх страницы, позиции по очереди' };
+  }
   /** Что пользователи выбирали как похожее на артикул (игра и чат): [{article, votes}] */
   async function similarTo(a) {
     await loadShared(); const v = {}, seen = new Set();
@@ -188,5 +230,5 @@ window.ANALOGS = (() => {
   async function phSet() { if (!PHS_) PHS_ = fetch('data/ph-list.json?v=' + (window.ASSET_V || '')).then(r => r.json()).then(L => new Set(L)).catch(() => new Set()); return PHS_; }
   async function photoSet() { if (!BUNDLE) { const S = await phSet(); if (S.size) return S; } const I = await idx(); return Object.keys(I.f).length ? new Set(Object.keys(I.f)) : null; }
   const extRefs = async () => { await loadShared(); return EXT; };
-  return { present, photo, remembered, record, similarTo, photoSet, extRefs, BUNDLE, toks };
+  return { present, queue, photo, remembered, record, similarTo, photoSet, extRefs, BUNDLE, toks };
 })();
