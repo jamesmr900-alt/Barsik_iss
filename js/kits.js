@@ -55,10 +55,10 @@
   }
   function profileFit(prof, strip) {
     if (!prof || !strip) return null;
-    const sw = strip.wd || 8, sh = strip.h || 2, mw = prof.mw || (prof.wd ? Math.max(0, prof.wd - 3) : 0);
+    const PR = (window.MT_PROFILES || {})[prof.a], sw = strip.wd || 8, sh = strip.h || 2, mw = prof.mw || (PR && PR.mw) || (prof.wd ? Math.max(0, prof.wd - 3) : 0);
     const depth = PROFILE_DEPTH[prof.a] || (prof.h ? Math.max(0, prof.h - 1.5) : 0), dist = +(depth - sh).toFixed(1);
     const pt = stripPitch(strip), fits = !mw || sw <= mw + 0.05;
-    return { strip_width: sw, platform_width: mw || null, platform_est: !prof.mw, fits, depth: +depth.toFixed(1), depth_est: !PROFILE_DEPTH[prof.a],
+    return { strip_width: sw, platform_width: mw || null, platform_est: !prof.mw && !(PR && PR.mw), fits, depth: +depth.toFixed(1), depth_est: !PROFILE_DEPTH[prof.a],
       led_to_diffuser: dist, led_pitch: pt.pitch, leds_per_m: pt.led, pitch_est: pt.est, cob: pt.cob, dots: !pt.cob && dist < pt.pitch,
       text: `${prof.a}: лента ${sw} мм ${fits ? '≤' : '>'} площадки ${mw || '?'} мм${prof.mw ? '' : ' (оценка)'}; от светодиода до рассеивателя ≈${dist} мм, шаг светодиодов ${pt.pitch} мм${pt.est ? ' (оценка)' : ''}` +
         (pt.cob ? ' — COB, точек не видно' : dist < pt.pitch ? ' — будут заметны точки светодиодов (зернистость)' : ' — линия будет ровной') };
@@ -82,6 +82,65 @@
     const order = keys.map((k, i) => [k.startsWith('alm') ? 1 : 0, tests[i]]).sort((a, b) => a[0] - b[0]);   // сначала по размеру, потом по коду
     for (const [, t] of order) { const c = pool.filter(x => t.test(nm(x))); if (c.length) return c.find(x => colorOk(x, col)) || c[0]; }
     return null;
+  }
+  /** Профили по назначению и потолку из таблицы MT_PROFILES. purpose — как в окне «Подсветка»; ceiling — натяжной / ГКЛ / другой. */
+  const PURPOSE_ALIAS = { 'световая линия': 'световая линия в потолке', 'контурная': 'контурная подсветка', 'стена': 'настенная', 'мебель': 'мебельная', 'карниз': 'закарнизная' };
+  function profilesFor(q, warn) {
+    const PDB = window.MT_PROFILES || {}; let pur = String(q.purpose || '').trim(); pur = PURPOSE_ALIAS[pur] || pur;
+    const ceil = String(q.ceiling || '').toLowerCase();
+    let list = Object.keys(PDB).map(a => ({ a, r: PDB[a], x: MT.get(a) })).filter(v => v.x && !v.r.rare && v.x.l >= 300);
+    if (pur && pur !== 'другое') { const p = list.filter(v => v.r.pur.includes(pur) || (pur === 'световая линия в потолке' && v.r.pur.includes('контурная подсветка'))); if (p.length) list = p; else warn && warn.push(`Профилей для «${pur}» в таблице нет — подобраны по виду.`); }
+    if (pur === 'другое' || !pur) list = list.filter(v => !/радиус|изгиб|гибк/i.test(v.r.se + ' ' + v.r.pur.join(' ')) || /другое/.test(v.r.pur.join(' ')));
+    const isCeil = /световая линия в потолке|парящий|контурная/.test(pur);
+    if (ceil && isCeil) {
+      const want = /натяж/.test(ceil) ? /натяжной/ : /гкл/.test(ceil) ? /ГКЛ|штукатурка/ : null;
+      if (want) { const b = list.filter(v => v.r.base.some(z => want.test(z))); if (b.length) list = b; else warn && warn.push(`Под потолок «${q.ceiling}» профилей для «${pur}» в таблице нет.`); }
+      else { const b = list.filter(v => !v.r.base.some(z => /натяжной/.test(z)) && v.r.fl !== 'скрытый'); if (b.length) list = b; }
+    } else if (!/натяж/.test(ceil)) { const b = list.filter(v => !(v.r.base.length === 1 && v.r.base[0] === 'натяжной')); if (b.length) list = b; }
+    if (q.flange) { const f = list.filter(v => v.r.fl === q.flange); if (f.length) list = f; }
+    // длинные (2–3 м) прямые — основа; радиусные куски — только если просили «другое»
+    const std = list.filter(v => !/радиус|изгиб/i.test(v.r.se)); if (std.length) list = std;
+    return list.map(v => v.x);
+  }
+  /** Комплектующие профиля по таблице: заглушки (если не в комплекте), крепления, рассеиватель, подвесы и коннекторы. */
+  function profileRows(prof, segs, o, warn) {
+    const PDB = window.MT_PROFILES || {}, rec = PDB[prof.a], out = [], pl = prof.l / 1000;
+    const per = segs.map(s => Math.ceil(s.len / pl - 1e-9));   // кусков на участке (для стыков и подвесов)
+    const cuts = []; segs.forEach(s => { let r = s.len; while (r > 1e-6) { const p = Math.min(r, pl); cuts.push(p); r -= p; } });
+    const bins = packPieces(cuts, pl), n = bins.length, totalProf = n * pl;   // короткие отрезки режутся из одного профиля
+    out.push(row(prof, n, `по ${pl} м, ${segs.length} уч.${n < per.reduce((a, b) => a + b, 0) ? `; раскрой: ${bins.map(b => b.toFixed(2)).join(' + ')} м` : ''}`, 'Профиль'));
+    const col = prof.col || o.profileColor, byA = a => a && MT.get(a);
+    const ecNeed = segs.length * 2;
+    if (rec) {
+      if (rec.ecIn) {} else if (byA(rec.ec)) { const ec = byA(rec.ec); out.push(row(ec, Math.ceil(ecNeed / packOf(ec)), `${ecNeed} заглушек`, 'Профиль')); }
+      else if (!rec.rare) { const ec = accessoryFor(prof, /заглуш/i, col); if (ec) out.push(row(ec, Math.ceil(ecNeed / packOf(ec)), `${ecNeed} заглушек`, 'Профиль')); else if (!rec.rare) warn.push(`Заглушки к ${prof.a} в прайсе не найдены — уточните у Maytoni.`); }
+      const mtA = byA(rec.mt);
+      const needMT = segs.reduce((t, s) => t + Math.ceil(s.len / 0.6) + 1, 0);
+      if (mtA) out.push(row(mtA, Math.ceil(needMT / packOf(mtA)), `${needMT} креплений (шаг ~0,6 м)`, 'Профиль'));
+      if (rec.mtAny) warn.push(`Радиусный профиль: крепления выберите по способу монтажа — ${rec.mtAny.join(', ')}.`);
+      if (!rec.df) { const df = byA(rec.dfA) || accessoryFor(prof, /рассеив/i, 'бел'); if (df) out.push(row(df, Math.ceil(totalProf / (df.l / 1000 || 2)), `рассеиватель на ${totalProf.toFixed(1)} м`, 'Профиль')); else if (!rec.rare) warn.push(`Рассеиватель к ${prof.a} не входит в комплект и в прайсе не найден.`); }
+      if (rec.hang && o.hang !== false) {
+        const h = MT.get(/черн/i.test(prof.col || '') ? rec.hang['Черный'] : rec.hang['*']) || MT.get(rec.hang['*']);
+        const nh = per.reduce((t, k) => t + k + 1, 0);
+        if (h) out.push(row(h, nh, `${nh} подвесов: по краям каждого куска профиля, на стыке — общий`, 'Профиль'));
+      }
+      if (rec.conn) {
+        const st = per.reduce((t, k) => t + Math.max(0, k - 1), 0) * rec.conn.per, cr = (+o.corners || 0) * rec.conn.per;
+        if (st && MT.get(rec.conn.straight)) out.push(row(MT.get(rec.conn.straight), st, `${st / rec.conn.per} стык${rec.conn.per > 1 ? ` × ${rec.conn.per} шт.` : ''}`, 'Профиль'));
+        if (cr && MT.get(rec.conn.corner)) out.push(row(MT.get(rec.conn.corner), cr, `${o.corners} угл.${rec.conn.per > 1 ? ` × ${rec.conn.per} шт.` : ''}`, 'Профиль'));
+      }
+      if (rec.hangAny) warn.push(`Подвесы радиусного профиля по месту: ${rec.hangAny.join(', ')}.`);
+      if (rec.note) warn.push(`${prof.a}: ${rec.note}`);
+    } else {
+      const ec = accessoryFor(prof, /заглуш/i, col);
+      if (ec) out.push(row(ec, Math.ceil(ecNeed / packOf(ec)), `${ecNeed} заглушек`, 'Профиль')); else warn.push('Заглушки к профилю: проверьте комплектацию (в прайсе не найдены по коду профиля).');
+      const mt = accessoryFor(prof, /креплен/i, col); const needMT = segs.reduce((t, s) => t + Math.ceil(s.len / 0.6) + 1, 0);
+      if (mt) out.push(row(mt, Math.ceil(needMT / packOf(mt)), `${needMT} креплений (шаг ~0,6 м)`, 'Профиль'));
+      const df = accessoryFor(prof, /рассеив/i, 'бел');
+      if (df) out.push(row(df, Math.ceil(totalProf / (df.l / 1000 || 2)), `рассеиватель на ${totalProf.toFixed(1)} м`, 'Профиль'));
+      else warn.push('Рассеиватель: проверьте, входит ли он в комплект профиля.');
+    }
+    return out.filter(r => r && r.a);
   }
   const RC = { power: (x, volt) => { const m = nameOf(x).match(/(\d+)\s*Вт\s*\/\s*(\d+)\s*Вт(?:\s*\/\s*(\d+)\s*Вт)?/i);
     if (m) return volt <= 12 ? +m[1] : volt <= 24 ? +m[2] : +(m[3] || m[2]); return x.w || 0; } };
@@ -149,31 +208,34 @@
       }
     }
     if (dalipsu) warn.push('Блок питания с DALI: нужен мастер-контроллер и питание шины DALI (вкладка DALI).');
-    // профиль
+    // профиль: таблица назначений (MT_PROFILES, проверена заказчиком) → назначение, основание, комплектация; без таблицы — по виду из прайса
     let prof = null;
-    if (o.profile && o.profile !== 'none') {
-      const re = PROFILE_SE[o.profile];
-      let pc = all().filter(x => x.g === 'Ledstrip' && MT.kind(x) === 'профиль' && re.test(x.se || '') && x.l >= 1000 && /профиль/i.test(nameOf(x)));
-      if (o.profile === 'угловой') pc = pc.filter(x => /углов/i.test(nameOf(x))); else if (o.profile === 'накладной') pc = pc.filter(x => !/углов/i.test(nameOf(x)));
-      { const std = pc.filter(x => !/изгиб|радиус|гибк|неон/i.test(nameOf(x))); if (std.length) pc = std; }
-      const byCol = pc.filter(x => colorOk(x, o.profileColor)); if (byCol.length) pc = byCol; else if (o.profileColor) warn.push(`Профиля цвета «${o.profileColor}» нет — взят другой цвет.`);
-      if (strip.wd) { const w = pc.filter(x => profileFit(x, strip).fits); if (w.length) pc = w; else warn.push(`Профиля этого типа под ленту шириной ${strip.wd} мм нет — проверьте ширину монтажной площадки.`); }
-      { const smooth = pc.filter(x => !profileFit(x, strip).dots); if (smooth.length) pc = smooth; }   // без «точек», если есть такой профиль
+    const PDB = window.MT_PROFILES || {};
+    const wantProf = o.profileA || (o.profile && o.profile !== 'none');
+    if (!wantProf && (strip.w || 0) > 14) warn.push(`Без профиля: если алюминиевого профиля нет совсем, ленту мощнее 14 Вт/м (здесь ${strip.w} Вт/м) нужно ставить на алюминиевое основание, иначе она перегреется. Если профиль делают потолочники — это не нужно.`);
+    if (wantProf) {
+      let pc;
+      if (o.profileA) { const x = MT.get(o.profileA); pc = x ? [x] : []; if (!x) warn.push(`Профиль ${o.profileA} не найден в каталоге.`); }
+      else if (o.purpose && Object.keys(PDB).length) {
+        pc = profilesFor({ purpose: o.purpose, ceiling: o.ceiling, flange: o.flange }, warn);
+      } else {
+        const re = PROFILE_SE[o.profile] || /./;
+        pc = all().filter(x => x.g === 'Ledstrip' && MT.kind(x) === 'профиль' && re.test(x.se || '') && x.l >= 1000 && /профиль/i.test(nameOf(x)) && !(PDB[x.a] && PDB[x.a].rare));
+        if (o.profile === 'угловой') pc = pc.filter(x => /углов/i.test(nameOf(x))); else if (o.profile === 'накладной') pc = pc.filter(x => !/углов/i.test(nameOf(x)));
+        { const std = pc.filter(x => !/изгиб|радиус|гибк|неон/i.test(nameOf(x))); if (std.length) pc = std; }
+      }
+      if (!o.profileA) {
+        const byCol = pc.filter(x => colorOk(x, o.profileColor)); if (byCol.length) pc = byCol; else if (o.profileColor && pc.length) warn.push(`Профиля цвета «${o.profileColor}» нет — взят другой цвет.`);
+        if (strip.wd) { const w = pc.filter(x => profileFit(x, strip).fits); if (w.length) pc = w; else if (pc.length) warn.push(`Профиля этого типа под ленту шириной ${strip.wd} мм нет — проверьте ширину монтажной площадки.`); }
+        { const smooth = pc.filter(x => !profileFit(x, strip).dots); if (smooth.length) pc = smooth; }   // без «точек», если есть такой профиль
+        { const hot = pc.filter(x => !(PDB[x.a] && PDB[x.a].heat) || PDB[x.a].heat >= (strip.w || 0)); if (hot.length) pc = hot; }   // профиль рассеивает мощность ленты
+      }
       prof = pickTier(pc, tier);
       if (!prof) warn.push('Профиль такого типа не найден.');
       if (prof) { const f = profileFit(prof, strip); if (!f.fits) warn.push(`Лента ${f.strip_width} мм шире монтажной площадки профиля ${prof.a} (${f.platform_width} мм).`);
-        if (f.dots) warn.push(`Зернистость: ${f.text}. Решение — профиль глубже, лента COB или с большей плотностью светодиодов, опаловый рассеиватель.`); }
-      if (prof) {
-        const pl = prof.l / 1000, n = segs.reduce((t, s) => t + Math.ceil(s.len / pl), 0);
-        rows.push(row(prof, n, `по ${pl} м, ${segs.length} уч.`, 'Профиль'));
-        const ec = accessoryFor(prof, /заглуш/i, o.profileColor); const needEC = segs.length * 2;
-        if (ec) rows.push(row(ec, Math.ceil(needEC / packOf(ec)), `${needEC} заглушек`, 'Профиль')); else warn.push('Заглушки к профилю: проверьте комплектацию (в прайсе не найдены по коду профиля).');
-        const mt = accessoryFor(prof, /креплен/i, o.profileColor); const needMT = segs.reduce((t, s) => t + Math.ceil(s.len / 0.6) + 1, 0);
-        if (mt) rows.push(row(mt, Math.ceil(needMT / packOf(mt)), `${needMT} креплений (шаг ~0,6 м)`, 'Профиль'));
-        const df = accessoryFor(prof, /рассеив/i, 'бел') ; const totalProf = n * pl;
-        if (df) rows.push(row(df, Math.ceil(totalProf / (df.l / 1000 || 2)), `рассеиватель на ${totalProf.toFixed(1)} м`, 'Профиль'));
-        else warn.push('Рассеиватель: проверьте, входит ли он в комплект профиля.');
-      }
+        if (f.dots) warn.push(`Зернистость: ${f.text}. Решение — профиль глубже, лента COB или с большей плотностью светодиодов, опаловый рассеиватель.`);
+        const rec = PDB[prof.a]; if (rec && rec.heat && strip.w > rec.heat) warn.push(`Лента ${strip.w} Вт/м мощнее, чем рассеивает профиль ${prof.a} (${rec.heat} Вт/м).`); }
+      if (prof) rows.push(...profileRows(prof, segs, o, warn));
     }
     if (o.ip >= 44 && (MT.features(rows.find(r => r.group === 'Питание') ? MT.get(rows.find(r => r.group === 'Питание').a) : {}).ip || 20) < 44) warn.push('Блок питания IP20 — ставьте его вне влажной зоны.');
     return { rows: rows.map(r => Object.assign(r, { room })), warn, info: { strip: strip.a, wpm: strip.w, total, P: Math.round(P), psuW, load: psuW ? Math.round(P / psuW * 100) : null, reels: bins.length, pieces } };
@@ -387,6 +449,7 @@
     return pickTier(fx, tier);
   }
 
+  const TRACKFX_TEXT = l => l.map(f => `${f.qty} × ${f.a}`).join(' + ');
   /* ================= DALI ================= */
   /** o: {devices, sensors, panels, master:'smart'|'basic'|'none'} */
   function daliCalc(o) {
@@ -546,14 +609,19 @@
         const tf = trackFixture(sys, tcol, cct, glob.control, tier);
         const total = geo.lines.reduce((t, l) => t + (l.circle ? Math.PI * l.circle / 1000 : l.runs.reduce((x, y) => x + y, 0)), 0);
         let fixtures = [], nT = 0;
-        if (tf) {
+        const own = (room.trackFx || []).filter(f => f.a && f.qty > 0 && MT.get(f.a));
+        if (own.length) {   // свои модели (несколько на одном шинопроводе) — количество как задано
+          fixtures = own.map(f => ({ a: f.a, qty: f.qty })); nT = own.reduce((t, f) => t + f.qty, 0);
+          own.forEach(f => { const x = MT.get(f.a), ph = MT.photometryFor(f.a), F = ledFlux(x); if (F > 0) { const e = MT.estimate(ph ? ph.curve : MT.beamCurve(x.ang || 36), R, F); Eextra += e.En(f.qty); } });
+          extraNote.push(`трек ${TRACKFX_TEXT(own)} (выбрано вручную)`);
+        } else if (tf) {
           const ph = MT.photometryFor(tf.a), F = ledFlux(tf), curve = ph ? ph.curve : MT.beamCurve(tf.ang || 36);
           const e = MT.estimate(curve, R, F), nMax = Math.max(1, Math.floor(total / 0.35)), nMinT = Math.max(2, Math.ceil(total / 1.2));
           nT = +room.nTrack > 0 ? Math.round(+room.nTrack) : Math.min(nMax, Math.max(nMinT, e.N)); Eextra += e.En(nT); fixtures = [{ a: tf.a, qty: nT }];
           extraNote.push(`трек ${nT} × ${tf.a}${+room.nTrack > 0 ? ' (вручную)' : ''} ≈ ${Math.round(e.En(nT))} лк`);
         } else notes.push(`трек: в системе «${sys}» нет светильника цвета «${col}»${glob.control && glob.control !== 'none' ? ' с управлением ' + glob.control : ''}`);
         const tr = trackCalc({ system: sys, mount: tm, color: tcol, lines: geo.lines, fixtures, tier, protocol: glob.control, psu: glob.trackPsu, wet: bath, room: name });
-        if (tr.rows) tr.rows.forEach(r => rows.push({ a: r.a, qty: r.qty, note: r.note + (r.group === 'Светильники' ? ' — по освещённости' : ''), group: `Трек (${shape}, ${tm})` })); else notes.push(tr.error);
+        if (tr.rows) tr.rows.forEach(r => rows.push({ a: r.a, qty: r.qty, note: r.note + (r.group === 'Светильники' ? (own.length ? ' — выбрано вручную' : ' — по освещённости') : ''), group: `Трек (${shape}, ${tm})` })); else notes.push(tr.error);
         (tr.warn || []).filter(w => !/Проверьте по каталогу|из другой системы/.test(w)).forEach(w => notes.push('трек: ' + w));
       }
     }
@@ -660,6 +728,6 @@
     return out;
   }
 
-  const KITS = { trackCaps, stripPitch, profileFit, variantIn, lampFor, decorFor, trackShape, trackFixture, STRIP_USE, pickTier, lentaCalc, trackSystems, trackCalc, daliCalc, kpRuleCheck, kpCompare, roomKit, wizard, explication, VARIANTS };
+  const KITS = { profilesFor, trackCaps, stripPitch, profileFit, variantIn, lampFor, decorFor, trackShape, trackFixture, STRIP_USE, pickTier, lentaCalc, trackSystems, trackCalc, daliCalc, kpRuleCheck, kpCompare, roomKit, wizard, explication, VARIANTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = KITS; else root.KITS = KITS;
 })(typeof window !== 'undefined' ? window : globalThis);

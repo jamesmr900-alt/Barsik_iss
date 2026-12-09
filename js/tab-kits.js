@@ -36,7 +36,7 @@
       <label>Их мощность, Вт<input id="tW" type="number" value="20"></label>
       <label>Tцв<select id="tCct">${opt(['', '2700', '3000', '4000'], '3000')}</select></label>
       <label>Уровень цены<select id="tTier">${opt(['бюджет', 'средний', 'премиум'], 'средний')}</select></label>
-      <label style="grid-column:span 3">Или свои светильники: «артикул × шт» по строке<textarea id="tFix" rows="2" placeholder="TR010-1-20W3K-M-B × 6"></textarea></label>
+      <label style="grid-column:span 3">Или свои светильники: «артикул × шт» по строке <button type="button" class="b ghost sm" id="tFixPick">＋ выбрать с фото</button><textarea id="tFix" rows="2" placeholder="TR010-1-20W3K-M-B × 6"></textarea></label>
       <label>&nbsp;<button class="b" id="tGo">Собрать трек</button></label>
     </div>
     <div id="tOut" style="margin-top:12px"></div>
@@ -73,6 +73,11 @@
     tGeo = { v, g, text: v.text }; $('#tRuns').value = v.text; $('#tL').value = g.L * v.count; $('#tT').value = g.T * v.count; $('#tX').value = g.X * v.count;
   };
   $('#tRuns').addEventListener('input', () => { tGeo = null; });
+  $('#tFixPick').onclick = async () => {
+    const cur = $('#tFix').value.split(/\n|,/).map(l => l.match(/([A-Za-z0-9][\w.()\-\/]+)\s*[×x*]?\s*(\d+)?/)).filter(Boolean).map(m => ({ a: m[1], qty: +(m[2] || 1) })).filter(f => MT.get(f.a));
+    const v = await TRACKFX.open({ system: $('#tSys').value, color: $('#tCol').value, list: cur });
+    if (v) $('#tFix').value = v.map(f => `${f.a} × ${f.qty}`).join('\n');
+  };
   $('#tGo').onclick = () => {
     const fixtures = $('#tFix').value.split(/\n/).map(l => l.match(/([A-Za-z0-9][\w.()\-\/]+)\s*[×x*]?\s*(\d+)?/)).filter(Boolean).map(m => ({ a: m[1], qty: +(m[2] || 1) })).filter(f => MT.get(f.a));
     show($('#tOut'), KITS.trackCalc({ system: $('#tSys').value, mount: $('#tMount').value, psu: $('#tPsu').value, color: $('#tCol').value, ...(tGeo && $('#tRuns').value === tGeo.text ? { lines: tGeo.g.lines } : { runs: nums($('#tRuns').value), L: +$('#tL').value, T: +$('#tT').value, X: +$('#tX').value }),

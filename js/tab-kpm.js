@@ -99,15 +99,22 @@
   function drawTracks() {
     const rs = roomNames(), sel = (k, i, v, list) => `<select data-k="${k}" data-tr="${i}">${list.map(o => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     if (!tracks.length) { $('#kmTracks').innerHTML = '<tr><td class="mute">Треков нет.</td></tr>'; return; }
-    let h = '<tr><th>Помещение</th><th>Система</th><th>Монтаж</th><th>Форма</th><th>Стороны, м</th><th>Цвет</th><th>Светильников, шт</th><th></th></tr>';
-    tracks.forEach((t, i) => { h += `<tr><td>${sel('room', i, t.room, rs.length ? rs : ['Помещение'])}</td><td>${sel('system', i, t.system, SYS())}</td><td>${sel('mount', i, t.mount, ['накладной', 'встраиваемый', 'натяжной', 'подвесной'])}</td><td>${sel('shape', i, t.shape, ['линия', 'Г', 'П', 'квадрат'])}</td>
-      <td><input data-k="sides" data-tr="${i}" value="${esc(t.sides)}" style="width:80px" placeholder="3, 2"></td><td>${sel('color', i, t.color, ['черн', 'бел'])}</td><td><input data-k="n" data-tr="${i}" value="${esc(t.n)}" placeholder="авто" style="width:60px"></td><td><button class="b ghost sm" data-trdel="${i}">✕</button></td></tr>`; });
+    let h = '<tr><th>Помещение</th><th>Система</th><th>Монтаж</th><th>Форма и стороны</th><th>Цвет</th><th>Светильники</th><th></th></tr>';
+    tracks.forEach((t, i) => { const fx = t.fixtures || [];
+      h += `<tr><td>${sel('room', i, t.room, rs.length ? rs : ['Помещение'])}</td><td>${sel('system', i, t.system, SYS())}</td><td>${sel('mount', i, t.mount, ['накладной', 'встраиваемый', 'натяжной', 'подвесной'])}</td>
+      <td><button class="b ghost sm" data-trshape="${i}" title="Форма с рисунком и длины сторон">✎ ${esc(t.shape)}${t.count > 1 ? ` ×${t.count}` : ''}: ${esc(t.sides)} м</button></td><td>${sel('color', i, t.color, ['черн', 'бел'])}</td>
+      <td><button class="b ghost sm" data-trfx="${i}" title="Несколько моделей на одном шинопроводе">${fx.length ? esc(TRACKFX.text(fx)) : '＋ светильники (авто, если пусто)'}</button></td><td><button class="b ghost sm" data-trdel="${i}">✕</button></td></tr>`; });
     $('#kmTracks').innerHTML = h;
-    $('#kmTracks').querySelectorAll('[data-tr]').forEach(x => x.onchange = () => { tracks[+x.dataset.tr][x.dataset.k] = x.value; });
+    $('#kmTracks').querySelectorAll('select[data-tr]').forEach(x => x.onchange = () => { tracks[+x.dataset.tr][x.dataset.k] = x.value; });
     $('#kmTracks').querySelectorAll('[data-trdel]').forEach(x => x.onclick = () => { tracks.splice(+x.dataset.trdel, 1); drawTracks(); });
+    $('#kmTracks').querySelectorAll('[data-trshape]').forEach(x => x.onclick = async () => { const t = tracks[+x.dataset.trshape];
+      const v = await TRACKSHAPE.open({ system: t.system, value: { shape: t.shape, sides: String(t.sides).split(/[,;\s]+/).filter(Boolean), count: t.count || 1 } });
+      if (v) { t.shape = v.shape; t.sides = v.sides.join(', '); t.count = v.count; drawTracks(); } });
+    $('#kmTracks').querySelectorAll('[data-trfx]').forEach(x => x.onclick = async () => { const t = tracks[+x.dataset.trfx];
+      const v = await TRACKFX.open({ system: t.system, color: t.color, list: t.fixtures || [] }); if (v) { t.fixtures = v; drawTracks(); } });
   }
   $('#kmAdd').onclick = () => { types.push(Object.assign({ label: 'Светильник встраиваемый GU10' }, suggest('Светильник встраиваемый GU10'))); drawTypes(); };
-  $('#kmTrAdd').onclick = () => { tracks.push({ room: roomNames()[0] || 'Помещение', system: SYS().find(s => /23мм EXILITY$/.test(s)) || SYS()[0], mount: 'накладной', shape: 'линия', sides: '3', color: 'черн', n: '' }); drawTracks(); };
+  $('#kmTrAdd').onclick = () => { tracks.push({ room: roomNames()[0] || 'Помещение', system: SYS().find(s => /23мм EXILITY$/.test(s)) || SYS()[0], mount: 'накладной', shape: 'линия', sides: '3', count: 1, color: 'черн', fixtures: [] }); drawTracks(); };
   /** Сборка КП: светильники и лампы по помещениям + треки. */
   function build() {
     const rows = [], warn = [], cct = +$('#kmCct').value, lamps = $('#kmLamps').checked;
@@ -138,11 +145,12 @@
       const f = MT.features(x); if (t.lamp && MT.get(t.lamp)) rows.push({ room: r, a: MT.get(t.lamp).a, qty: n * (f.nl || 1), note: `лампы к ${x.a} (из проекта)`, group: 'Лампы' }); else if (lamps && f.cap) { const lp = KITS.lampFor(f.cap, cct) || KITS.lampFor(f.cap); if (lp) rows.push({ room: r, a: lp.a, qty: n * (f.nl || 1), note: `лампы ${f.cap} к ${x.a}`, group: 'Лампы' }); else warn.push(`${x.a}: лампа ${f.cap} не найдена`); }
     });
     for (const t of tracks) {
-      const sides = String(t.sides).split(/[,;\s]+/).map(v => parseFloat(v.replace(',', '.'))).filter(v => v > 0), geo = KITS.trackShape(t.shape, sides);
+      const sides = String(t.sides).split(/[,;\s]+/).map(v => parseFloat(v.replace(',', '.'))).filter(v => v > 0), geo = KITS.trackShape(t.shape, sides, +t.count || 1);
       if (!geo) { warn.push(`${t.room}: трек — впишите длины сторон`); continue; }
-      const total = geo.runs.reduce((a, b) => a + b, 0), n = +t.n > 0 ? +t.n : Math.max(2, Math.ceil(total / 0.8));
-      const tf = KITS.trackFixture(t.system, t.color, cct, null, 'средний');
-      const tr = KITS.trackCalc({ system: t.system, mount: t.mount, color: t.color, runs: geo.runs, L: geo.L, fixtures: tf ? [{ a: tf.a, qty: n }] : [], room: t.room });
+      const total = geo.lines.reduce((s, l) => s + (l.circle ? Math.PI * l.circle / 1000 : l.runs.reduce((a, b) => a + b, 0)), 0);
+      let fixtures = (t.fixtures || []).filter(f => f.a && f.qty > 0 && MT.get(f.a));
+      if (!fixtures.length) { const tf = KITS.trackFixture(t.system, t.color, cct, null, 'средний'), n = +t.n > 0 ? +t.n : Math.max(2, Math.ceil(total / 0.8)); if (tf) fixtures = [{ a: tf.a, qty: n }]; warn.push(`${t.room}, трек: светильники не выбраны — подставлено ${fixtures.length ? TRACKFX.text(fixtures) : 'ничего'} (по 1 на 0,8 м)`); }
+      const tr = KITS.trackCalc({ system: t.system, mount: t.mount, color: t.color, lines: geo.lines, fixtures, room: t.room });
       if (tr.error) { warn.push(`${t.room}: ${tr.error}`); continue; }
       tr.rows.forEach(x => rows.push({ room: t.room, a: x.a, qty: x.qty, note: x.note, group: `Трек ${t.system.split(' ').pop()}` }));
       (tr.warn || []).filter(w => !/Проверьте по каталогу/.test(w)).forEach(w => warn.push(`${t.room}, трек: ${w}`));
