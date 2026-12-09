@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Maytoni · Найди похожий</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23111%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22%23b08d57%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/app.css?v=202612090958">
+<link rel="stylesheet" href="css/app.css?v=202612091150">
 <style>
 /* Игра «Найди похожий»: пользователи без ИИ пополняют общую память аналогов Барсика.
    Образец — светильник каталога, 4 варианта другой серии того же типа; выбор пишется в ту же базу, что и выбор в чате Барсика. */
@@ -93,14 +93,14 @@
     <div id="lookOut" class="mute" style="margin-top:8px">Здесь видно, какие артикулы выбирали как похожие на заданный — без ИИ, по ответам пользователей.</div>
   </section>
 </main>
-<script src="js/config.js?v=202612090958"></script>
-<script src="js/engine.js?v=202612090958"></script>
-<script src="js/analogs.js?v=202612090958"></script>
+<script src="js/config.js?v=202612091150"></script>
+<script src="js/engine.js?v=202612091150"></script>
+<script src="js/analogs.js?v=202612091150"></script>
 <script>
 {
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const CATS = [['Люстры и подвесы', ['подвесной']], ['Бра', ['настенный']], ['Потолочные', ['потолочный']], ['Настольные и торшеры', ['настольный', 'напольный']], ['Встраиваемые, треки, ленты', ['встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер']], ['Уличные', ['уличный']], ['Общее', null]];
+  const CATS = [['Люстры и подвесы', ['подвесной']], ['Бра', ['настенный']], ['Потолочные', ['потолочный']], ['Настольные и торшеры', ['настольный', 'напольный']], ['Встраиваемые, треки, ленты', ['встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'неон', 'профиль', 'шинопровод', 'блок питания', 'контроллер']], ['Уличные', ['уличный']], ['Общее', null]];
   // уличный свет — отдельная категория: и образцы, и варианты Maytoni только уличные (в остальных категориях уличных нет)
   const OUTRX = /уличн|ландшафт|грунтов|фасадн|садово-парк|архитектурн/i;
   const isOut = x => x.g === 'Outdoor' || OUTRX.test((x.t || '') + ' ' + (x.n || ''));
@@ -132,7 +132,7 @@
   const seriesOf = x => (x.se || (MT.mediaOf(x.a) || {}).s || x.a.split('-')[0]).toLowerCase();
   let PHS = null;   // в артефакте — только артикулы, у которых есть фото в пакетах
   const okMay = x => !/^TRA(?!.*DR)|^O-|^TRX|^TFC/.test(x.a) && !/комплектующ|аксессуар|адаптер|заглушк|коннектор|рассеивател|крепл|текстильн|розетк|аккумулят/i.test((x.t || '') + ' ' + (x.n || '')) && !(isOut(x) && /профил|лент|блок/i.test(x.t || x.n || ''))
-    && (PHS ? PHS.has(x.a) : (x.i || MT.mediaOf(x.a))) && (MT.inPrice(x) || /^FR/.test(x.a)) && ['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'профиль', 'шинопровод', 'блок питания', 'контроллер', 'уличный'].includes(gk(x));
+    && (PHS ? PHS.has(x.a) : (x.i || MT.mediaOf(x.a))) && (MT.inPrice(x) || /^FR/.test(x.a)) && ['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'трековый подвесной', 'накладной', 'лента', 'неон', 'профиль', 'шинопровод', 'блок питания', 'контроллер', 'уличный'].includes(gk(x));
   function buildPool() {
     if (!fullPool.length) fullPool = [...MT.catalog, ...(MT.extra || [])].filter(okMay);   // + новинки Freya из медиабанка (нет в прайсе)
     const kinds = CATS[cat][1];
@@ -144,10 +144,14 @@
     if (!L.length) return null;
     const r = L[Math.floor(Math.random() * L.length)], pool = fixed ? fullPool : buildPool.cur;
     // 1) стартовый аналог (подобран по параметрам / куратором) 2) что уже выбирали люди 3) ближайшие по признакам того же типа
+    // варианты — того же вида, что образец: тип (потолочный ≈ накладной) и класс: у технических образцов (Arlight) — технический свет,
+    // у декоративных — декоративный (Decor, Freya); уличный — уличный, лента — лента, профиль — профиль
     const KEQ = { 'потолочный': ['потолочный', 'накладной'], 'накладной': ['накладной', 'потолочный'] }, ks = KEQ[r.kind] || [r.kind];
-    const seed = (r.seed || []).map(a => MT.get(a)).filter(Boolean).slice(0, 3);
-    const voted = fixed ? [] : (await ANALOGS.similarTo('ext:' + r.id)).map(v => MT.get(v.article)).filter(Boolean).slice(0, 2);
-    const q = new Set(ANALOGS.toks([r.name, r.desc], r.kind)), same = pool.filter(x => ks.includes(gk(x)));
+    const techRef = /arlight/i.test(r.site || ''), DEC = new Set(['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный']);
+    const fits = x => ks.includes(gk(x)) && (r.kind === 'уличный' || !DEC.has(r.kind) || (techRef ? !/^(Decor|Freya)$/.test(x.g) && !/^FR/.test(x.a) : !/^(Technical|Ledstrip|Control|Outdoor)$/.test(x.g)));
+    const seed = (r.seed || []).map(a => MT.get(a)).filter(x => x && fits(x)).slice(0, 3);
+    const voted = fixed ? [] : (await ANALOGS.similarTo('ext:' + r.id)).map(v => MT.get(v.article)).filter(x => x && fits(x)).slice(0, 2);
+    const q = new Set(ANALOGS.toks([r.name, r.desc], r.kind)), same = pool.filter(fits);
     const sc = same.map(x => [x, ANALOGS.toks(tagsOf(x)).filter(w => q.has(w)).length + Math.random() * 0.9]).sort((a, b) => b[1] - a[1]).map(z => z[0]);
     const items = [], have = new Set(), used = new Set();
     const add = (x, force) => { if (items.length >= 4 || have.has(x.a)) return; const se = seriesOf(x); if (!force && used.has(se)) return; have.add(x.a); used.add(se); items.push(x); };
@@ -157,20 +161,33 @@
     return items.length >= 3 ? { ext: r, daily: !!fixed, ref: { a: r.name, n: r.desc || '', t: r.kind }, items: items.sort(() => Math.random() - 0.5) } : null;
   }
   // набор дня турнира: 43 образца (40 + 3 запасных), одинаковых для всех: генератор от даты, квоты по категориям, только образцы, к которым есть 4 варианта
-  const QUOTA = [[['подвесной'], 12], [['настенный'], 7], [['потолочный'], 6], [['настольный', 'напольный'], 5], [CATS[4][1], 8], [['уличный'], 5]];
+  // набор: сначала по одному образцу КАЖДОГО вида (люстра, бра, потолочный, настольный, торшер, встраиваемый, трек, лента, неон, профиль,
+  // шинопровод, блок питания, контроллер, уличный — если есть образцы), потом добор до 40 с перевесом декоративного; в конце 10 запасных
+  // (3 пропуска + 7 замен «фото не загрузилось»)
+  const KINDS = ['подвесной', 'настенный', 'потолочный', 'настольный', 'напольный', 'встраиваемый', 'трековый', 'лента', 'неон', 'профиль', 'шинопровод', 'блок питания', 'контроллер', 'уличный'];
+  const FILL = [[['подвесной'], 10], [['настенный'], 6], [['потолочный'], 4], [['настольный', 'напольный'], 3], [['встраиваемый', 'трековый', 'лента', 'профиль', 'блок питания'], 2], [['уличный'], 1]];
+  const RESERVE = [[['подвесной'], 4], [['настенный'], 3], [['потолочный'], 2], [['настольный', 'напольный'], 1]];
   const byId = id => { id = String(id).replace(/^ext:/, ''); return EXT.find(r => r.id === id) || POOL.find(r => r.id === id); };
   async function buildSet() {
-    const R = rng('tour:' + today()), all = [...EXT, ...POOL].sort((a, b) => a.id < b.id ? -1 : 1), out = [];
-    for (const [kinds, n] of QUOTA) {
-      const L = all.filter(r => kinds.includes(r.kind)), used = new Set(); let got = 0;
-      for (let k = 0; got < n && k < n * 60 && L.length; k++) {
+    const R = rng('tour:' + today()), all = [...EXT, ...POOL].sort((a, b) => a.id < b.id ? -1 : 1), used = new Set();
+    const take = async (kinds, n) => {
+      const L = all.filter(r => kinds.includes(r.kind)), out = [];
+      for (let k = 0; out.length < n && k < n * 80 && L.length; k++) {
         const r = L[Math.floor(R() * L.length)]; if (used.has(r.id)) continue; used.add(r.id);
-        if (await fixedRound(r)) { out.push('ext:' + r.id); got++; }
+        if (await fixedRound(r)) out.push('ext:' + r.id);
       }
-    }
-    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }   // категории вперемешку
-    return out;
+      return out;
+    };
+    let core = [];
+    for (const k of KINDS) core.push(...await take([k], 1));
+    for (const [kinds, n] of FILL) core.push(...await take(kinds, n));
+    while (core.length < 40) { const more = await take(['подвесной', 'настенный'], 1); if (!more.length) break; core.push(...more); }
+    core = core.slice(0, 40);
+    for (let i = core.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [core[i], core[j]] = [core[j], core[i]]; }   // виды вперемешку
+    const res = []; for (const [kinds, n] of RESERVE) res.push(...await take(kinds, n));
+    return [...core, ...res];
   }
+  window.__game = { buildSet: (...a) => buildSet(...a), fixedRound: (...a) => fixedRound(...a), gk: x => gk(x), byId: id => byId(id) };   // для проверок
   async function fixedRound(r) {
     const save = Math.random; Math.random = rng('opt:' + today() + ':' + r.id);
     try { return await pickExt(true, r); } finally { Math.random = save; }
@@ -190,7 +207,7 @@
   }
   const tourLeft = () => TOUR && TOUR.answered < TOUR.nDay ? SET.filter(r => !TOUR.done.includes('ext:' + r.id)).length : 0;
   async function tourRound() {
-    const kinds = CATS[cat][1], rest = SET.filter(r => !TOUR.done.includes('ext:' + r.id));
+    const kinds = CATS[cat][1], rest = SET.filter(r => !TOUR.done.includes('ext:' + r.id));   // запасные стоят в конце списка — придут после основных
     const L = rest.filter(r => !kinds || kinds.includes(r.kind) || (kinds.includes('потолочный') && r.kind === 'накладной'));
     if (!L.length) return null;
     return await fixedRound(L[0]);
@@ -212,8 +229,8 @@
     if (!cur) { $('#play').innerHTML = (ANALOGS.BUNDLE && CATS[cat][1] && CATS[cat][1].includes('уличный') ? '<p>Уличные образцы других производителей пока есть только на сайте barsikiss.vercel.app (фото чужих сайтов в артефакт не грузятся). Выберите другую категорию.</p>' : '<p>В этой категории пока нет образцов других производителей с фото — выберите другую.</p>'); return; }
     const r = cur.ref, E = cur.ext;
     const badge = cur.daily && TOUR ? `<div style="margin-bottom:6px"><span class="gm-day">Турнир · образец ${Math.min(TOUR.answered + 1, TOUR.nDay)} из ${TOUR.nDay}</span> <span class="mute" style="font-size:12px">набор одинаковый для всех</span></div>` : MODE === 'train' ? '<div style="margin-bottom:6px"><span class="gm-day" style="background:#888">Тренировка · без баллов</span></div>' : '';
-    const refBox = E ? `<div class="gm-ref">${badge}<h2 style="font-size:16px">${esc(E.name.split(':')[0])}</h2><div class="mute">${esc(E.desc || '')}</div>${ANALOGS.BUNDLE ? `<div class="gm-im" data-ph="ext:${esc(E.id)}"><i>фото…</i></div>` : `<div class="gm-im"><img alt="" referrerpolicy="no-referrer" src="${esc(E.img)}" data-px="${esc(extImg(E.img))}" onerror="if(this.dataset.px&&this.src!==new window.URL(this.dataset.px,location.href).href){this.src=this.dataset.px}else{this.replaceWith(Object.assign(document.createElement('i'),{textContent:'фото не загрузилось'}))}"></div>`}
-      <div class="gm-src">Источник: <a href="${esc(E.url)}" target="_blank" rel="noopener">${esc(E.site)}</a></div></div>`
+    const refBox = E ? `<div class="gm-ref">${badge}<h2 style="font-size:16px">${esc(E.name.split(':')[0])}</h2><div class="mute">${esc(E.desc || '')}</div>${ANALOGS.BUNDLE ? `<div class="gm-im" data-ph="ext:${esc(E.id)}"><i>фото…</i></div>` : `<div class="gm-im"><img alt="" referrerpolicy="no-referrer" src="${esc(E.img)}" data-px="${esc(extImg(E.img))}" onerror="if(this.dataset.px&&this.src!==new window.URL(this.dataset.px,location.href).href){this.src=this.dataset.px}else{const sw=document.getElementById('swap');if(sw)sw.hidden=false;this.replaceWith(Object.assign(document.createElement('i'),{textContent:'фото не загрузилось'}))}"></div>`}
+      ${cur.daily && TOUR && TOUR.swaps < TOUR.nPhoto ? '<button class="gm-btn" id="swap" hidden style="margin:8px 0">Фото не загрузилось — заменить образец</button><div class="mute" style="font-size:12px">замена не тратит пропуск</div>' : ''}<div class="gm-src">Источник: <a href="${esc(E.url)}" target="_blank" rel="noopener">${esc(E.site)}</a></div></div>`
       : `<div class="gm-ref"><h2>${esc(r.a)}</h2><div class="mute">${esc((r.n || '').slice(0, 110))}</div>${img(r.a)}</div>`;
     $('#play').innerHTML = `<div class="gm-play">${refBox}
       <div><div class="gm-grid">${cur.items.map((x, i) => `<div class="gm-c" data-i="${i}">${img(x.a)}<b><span class="gm-k">${i + 1}</span> ${esc(x.a)}</b><span class="n">${esc(x.n || '')}</span></div>`).join('')}</div>
@@ -221,7 +238,7 @@
       <div class="gm-own"><b>Свой вариант</b> <span class="mute">— знаете артикул Maytoni, который похож больше? Впишите его.</span>
         <input id="own" placeholder="Артикул или название серии, например MOD538 или Boulder" autocomplete="off"><div class="gm-sug" id="sug"></div></div></div></div>`;
     $('#play').querySelectorAll('.gm-c').forEach(c => c.onclick = () => answer(+c.dataset.i));
-    $('#none').onclick = () => answer(-1); if ($('#skip')) $('#skip').onclick = () => skip();
+    $('#none').onclick = () => answer(-1); if ($('#skip')) $('#skip').onclick = () => skip(); if ($('#swap')) $('#swap').onclick = () => swap();
     $('#own').oninput = suggest; $('#own').onkeydown = e => { if (e.key === 'Enter') { const b = $('#sug button'); if (b) b.click(); } };
     fill($('#play'));
   }
@@ -237,6 +254,13 @@
       + (art && !exact ? `<button data-own="${esc(raw.toUpperCase())}" data-free="1"><span><b>Принять «${esc(raw.toUpperCase())}»</b><br><span class="mute">${L.length ? 'другой артикул' : 'нет в каталоге — запишу как есть'}</span></span></button>` : '')
       || '<span class="mute">не нашёл — впишите артикул целиком (например FR6080CL-L92B)</span>';
     $('#sug').querySelectorAll('[data-own]').forEach(b => b.onclick = () => answer(-2, b.dataset.own)); fill($('#sug'));
+  }
+  // «Фото не загрузилось» — образец меняется на запасной, пропуск не тратится (до 7 в день; кнопка — только если фото не открылось)
+  async function swap() {
+    if (lock || !cur || !cur.daily || !TOUR) return; lock = true;
+    try { const r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'tswap', nick: USER.nick, ref: 'ext:' + cur.ext.id }) })).json();
+      if (r.ok) { TOUR.swaps = r.swaps; TOUR.done.push('ext:' + cur.ext.id); } else toast('·', r.error || 'Не получилось'); } catch (e) { }
+    lock = false; round();
   }
   async function skip() {
     if (lock || !cur) return;
@@ -282,7 +306,7 @@
     if (r.training) return;
     const pct = r.others ? Math.round(r.same * 100 / r.others) : null;
     if (daily) {
-      TOUR.answered = r.answered; if (!TOUR.done.includes(ref)) TOUR.done.push(ref); if (!tourLeft()) MODE = 'done';
+      TOUR.answered = r.answered; if (!TOUR.done.includes(ref)) TOUR.done.push(ref); if (!tourLeft()) { MODE = 'done'; setTimeout(dayPopup, 1600); }
       const line = r.repeat ? 'Этот образец вы уже оценивали' : (r.others ? `${pct}% коллег ответили так же (${r.same} из ${r.others}). ` : 'Вы ответили первым. ') + (choice === '-' ? '' : 'Бонус +2 — в конце дня, если большинство выберет так же');
       toast(r.repeat ? '·' : r.points ? `<b>+${r.points}</b>` : '0 баллов', line);
     } else {
@@ -297,7 +321,8 @@
   function register() {
     if (document.querySelector('.gm-modal')) return;
     const m = document.createElement('div'); m.className = 'gm-modal';
-    m.innerHTML = `<div><h3 style="margin:0 0 6px">Представьтесь для таблицы лидеров</h3><p class="mute" style="margin:0 0 10px;font-size:13px">Имя и фамилия видны коллегам в рейтинге. Ник — любое прозвище, по нему вас узнают в таблице; с ним же можно войти с другого устройства.</p>
+    m.innerHTML = `<div><h3 style="margin:0 0 6px">Представьтесь для таблицы лидеров</h3><p class="mute" style="margin:0 0 10px;font-size:13px">Имя и фамилия видны коллегам в рейтинге. Ник — любое прозвище, по нему вас узнают в таблице; с ним же можно войти с другого устройства (впишите те же имя, фамилию и ник).</p>
+      <p style="margin:0 0 10px;font-size:13px;background:#fbf6ec;border-radius:8px;padding:7px 9px"><b>Пишите настоящие имя и фамилию полностью и без ошибок</b> — по ним мы определим победителей турнира и вручим призы.</p>
       <input id="rgF" placeholder="Имя" autocomplete="given-name"><input id="rgL" placeholder="Фамилия" autocomplete="family-name"><input id="rgN" placeholder="Ник, например Светлячок или LampMaster">
       <div class="err" id="rgE"></div><div class="gm-act" style="margin:0"><button class="gm-btn" id="rgGo">Играть</button></div></div>`;
     document.body.appendChild(m); m.querySelector('#rgF').focus();
@@ -318,6 +343,26 @@
     const B = loadBoard.r, T = B && B.all && B.all.me, O = B && B.out && B.out.me;
     el.innerHTML = `<span>Игрок: <b>${esc(USER.nick)}</b> · ${esc(USER.name)}</span><span>Турнир: <b>${T ? T.points : 0}</b> б.${T ? ` · место <b>${T.place}</b>` : ''}</span><span class="mute" style="color:#bbb">вне турнира: ${O ? O.points : 0} б.</span><a id="meOut">сменить игрока</a>`;
     $('#meOut').onclick = () => { USER = null; try { localStorage.removeItem('maytoni_game_user'); } catch (e) { } meBar(); register(); };
+  }
+  // окно «Набор дня пройден»: итоги дня и турнира, место и сколько до тройки лидеров (один раз за день)
+  async function dayPopup() {
+    const k = 'maytoni_tour_pop_' + (TOUR && TOUR.tour.day); try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch (e) { }
+    await loadBoard(); const B = loadBoard.r || {}, D = B.today && B.today.me, A = B.all && B.all.me;
+    const fri = TOUR.tour.friday, p = A ? A.place : null;
+    let msg = '';
+    if (p === 1) msg = 'Вы на первом месте, но расслабляться рано! Постарайтесь удержать лидерство!';
+    else if (p && p <= 3) msg = 'Вы в тройке лидеров! Отличная работа, не сбавляйте темп!';
+    else if (p) { const gap = Math.max((B.all.third ?? A.points) - A.points, 1); msg = `Вы на ${p}-м месте, до тройки лидеров ${gap} ${gap % 10 === 1 && gap % 100 !== 11 ? 'балл' : gap % 10 >= 2 && gap % 10 <= 4 && (gap % 100 < 10 || gap % 100 >= 20) ? 'балла' : 'баллов'}. ${fri ? 'В понедельник' : 'Завтра'} нужно поднажать!`; }
+    const m = document.createElement('div'); m.className = 'gm-modal';
+    m.innerHTML = `<div style="max-width:460px"><h3 style="margin:0 0 8px">Набор дня пройден!</h3>
+      <p style="margin:0 0 6px">Сегодня: <b>${D ? D.points : 0}</b> б.${D ? ` · ${D.place}-е место за день` : ''}</p>
+      <p style="margin:0 0 6px">Турнир: <b>${A ? A.points : 0}</b> б.${p ? ` · <b>${p}-е место</b>` : ''}</p>
+      <p class="mute" style="margin:0 0 10px;font-size:13px">Бонусы +2 за совпадение с большинством начислятся после полуночи — места ещё могут измениться.</p>
+      <p style="margin:0 0 14px;font-weight:600">${msg}</p>
+      <p class="mute" style="margin:0 0 12px;font-size:13px">Следующий набор — ${fri ? 'в понедельник' : 'завтра'}. А пока можно потренироваться: без баллов, но ответы учат Барсика.</p>
+      <div class="gm-act" style="margin:0"><button class="gm-btn gm-gh" data-v="0">Закрыть</button><button class="gm-btn" data-v="1">Перейти к свободной игре</button></div></div>`;
+    document.body.appendChild(m);
+    m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { m.remove(); if (b.dataset.v === '1') { round.trainOk = true; MODE = 'train'; cats(); round(); } });
   }
   // плашка турнира: сколько пройдено, пропуски, итоги прошлого дня; в выходные и до старта — тренировка
   function tourBar() {
@@ -379,6 +424,7 @@
   (async () => { await MT.loadCatalog('data/catalog.json'); await MT.loadMedia(); PHS = await ANALOGS.photoSet();
     EXT = await ANALOGS.extRefs(); try { POOL = await (await fetch('data/ext-pool.json?v=' + (window.ASSET_V || ''))).json(); } catch (e) { }
     // артефакт не грузит картинки чужих сайтов: образцы — только те, чьё фото лежит в пакетах (ключ ext:<id>)
+    [...EXT, ...POOL].forEach(r => { if (/arlight/i.test(r.site || '') && /неон|neon/i.test(r.name || '')) r.kind = 'неон'; });
     if (ANALOGS.BUNDLE) { const okE = r => PHS && PHS.has('ext:' + r.id); EXT = EXT.filter(okE); POOL = POOL.filter(okE); }
     buildPool(); cats();
     if (RATED()) { await loadDay(); cats(); meBar(); tourBar(); loadBoard(); if (!USER) { $('#play').innerHTML = '<p class="mute">Представьтесь, чтобы играть в турнире.</p>'; register(); return; } }

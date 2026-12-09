@@ -23,7 +23,8 @@ const pipe = async cmds => {
 };
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });   // 2026-12-03 по Москве
 const T_START = Date.parse(process.env.T_START || '2026-12-10T11:00:00+03:00'), T_END = process.env.T_END ? Date.parse(process.env.T_END) : Infinity;
-const N_DAY = 40, N_SKIP = 3;
+const N_DAY = 40, N_SKIP = 3, N_PHOTO = 7;   // + до 7 замен «фото не загрузилось» (не тратят пропуски)
+const SERVICE = v => v === '~skip' || v === '~photo';
 const wd = (t = Date.now()) => new Date(t + 3 * 3600e3).getUTCDay();   // день недели по Москве: 0 — вс, 6 — сб
 function tour(t = Date.now()) {
   const d = day(t);
@@ -42,7 +43,7 @@ async function finalize() {
     for (let i = 0; i < set.length; i += 50) {
       const res = await pipe(set.slice(i, i + 50).map(r => ['HGETALL', `t:ans:${d}:${r}`]));
       res.forEach(a => { const P = pairs(a), L = Object.entries(P);
-        for (const [n, c] of L) { if (c === '-' || c === '~skip') continue; const oth = L.filter(([m, v]) => m !== n && v !== '~skip'); const same = oth.filter(([, v]) => v === c).length;
+        for (const [n, c] of L) { if (c === '-' || SERVICE(c)) continue; const oth = L.filter(([m, v]) => m !== n && !SERVICE(v)); const same = oth.filter(([, v]) => v === c).length;
           if (oth.length >= 3 && same / oth.length > 0.5) bon[n] = (bon[n] || 0) + 2; } });
     }
     const cmds = []; for (const n in bon) cmds.push(['ZINCRBY', 't:lb', bon[n], n], ['ZINCRBY', 't:lb:' + d, bon[n], n], ['HSET', 't:bon:' + d, n, bon[n]]);
@@ -59,14 +60,18 @@ async function profiles(nicks) {
   const o = {}; nicks.forEach((n, i) => { try { o[n] = JSON.parse(raw[i]); } catch (e) { o[n] = { nick: n, name: '' }; } }); return o;
 }
 async function board(z, c, me) {
-  const [top, rank, myScore] = await pipe([['ZREVRANGE', z, 0, 9, 'WITHSCORES'], ['ZREVRANK', z, me || '~'], ['ZSCORE', z, me || '~']]);
-  const ids = []; for (let i = 0; i < top.length; i += 2) ids.push(top[i]);
-  const all = [...new Set([...ids, ...(me ? [me] : [])])];
-  const [cnt] = all.length ? await pipe([['HMGET', c, ...all]]) : [[]];
-  const cn = {}; all.forEach((n, i) => cn[n] = +cnt[i] || 0);
-  const pr = await profiles(all);
-  const row = (n, s, place) => ({ place, nick: pr[n].nick, name: pr[n].name, points: +s, answers: cn[n], me: n === me });
-  return { top: ids.map((n, i) => row(n, top[i * 2 + 1], i + 1)), me: me && rank != null ? row(me, myScore, rank + 1) : null };
+  // места «плотные»: у равных баллов одно место (может быть два первых, три вторых…)
+  const [all] = await pipe([['ZREVRANGE', z, 0, -1, 'WITHSCORES']]);
+  const L = []; let place = 0, prev = null;
+  for (let i = 0; i < (all || []).length; i += 2) { const sc = +all[i + 1]; if (sc !== prev) { place++; prev = sc; } L.push({ n: all[i], s: sc, place }); }
+  const top = L.slice(0, 10), mine = me ? L.find(x => x.n === me) : null;
+  const ids = [...new Set([...top.map(x => x.n), ...(mine ? [me] : [])])];
+  const [cnt] = ids.length ? await pipe([['HMGET', c, ...ids]]) : [[]];
+  const cn = {}; ids.forEach((n, i) => cn[n] = +cnt[i] || 0);
+  const pr = await profiles(ids);
+  const row = x => ({ place: x.place, nick: pr[x.n].nick, name: pr[x.n].name, points: x.s, answers: cn[x.n], me: x.n === me });
+  const third = L.find(x => x.place === 3) || null;
+  return { top: top.map(row), me: mine ? row(mine) : null, third: third ? third.s : null, players: L.length };
 }
 
 export async function OPTIONS() { return new Response(null, { headers: cors }); }
@@ -78,11 +83,11 @@ export async function GET(req) {
     await finalize();
     if (q.get('op') === 'day') {     // состояние турнира для игрока: набор дня, что уже пройдено, пропуски, бонус за прошлый турнирный день
       const T = tour(), d = T.day;
-      const [setRaw, mineRaw, skips, days] = await pipe([['GET', 't:set:' + d], ['HGETALL', `t:usr:${d}:${me || '~'}`], ['HGET', 't:skip:' + d, me || '~'], ['SMEMBERS', 't:days']]);
+      const [setRaw, mineRaw, skips, days, swaps] = await pipe([['GET', 't:set:' + d], ['HGETALL', `t:usr:${d}:${me || '~'}`], ['HGET', 't:skip:' + d, me || '~'], ['SMEMBERS', 't:days'], ['HGET', 't:photo:' + d, me || '~']]);
       const last = (days || []).filter(x => x < d).sort().pop(); let lastBon = null;
       if (last && me) { const [b, pts] = await pipe([['HGET', 't:bon:' + last, me], ['ZSCORE', 't:lb:' + last, me]]); lastBon = { day: last, bonus: +b || 0, points: pts == null ? null : +pts }; }
       const M = pairs(mineRaw);
-      return J({ tour: T, set: setRaw ? JSON.parse(setRaw) : null, done: Object.keys(M), answered: Object.values(M).filter(v => v !== '~skip').length, skips: +skips || 0, nDay: N_DAY, nSkip: N_SKIP, last: lastBon });
+      return J({ tour: T, set: setRaw ? JSON.parse(setRaw) : null, done: Object.keys(M), answered: Object.values(M).filter(v => !SERVICE(v)).length, skips: +skips || 0, swaps: +swaps || 0, nDay: N_DAY, nSkip: N_SKIP, nPhoto: N_PHOTO, last: lastBon });
     }
     if (q.get('op') === 'done') {    // какие из образцов (набор дня) человек уже оценил — прогресс не теряется при смене устройства / очистке браузера
       const refs = String(q.get('refs') || '').split(',').filter(Boolean).slice(0, 40);
@@ -116,20 +121,25 @@ export async function POST(req) {
     await finalize();
     if (b.op === 'set') {      // набор дня: первый присланный список становится общим для всех
       const T = tour(); if (!T.active) return J({ ok: false, tour: T });
-      const L = (Array.isArray(b.set) ? b.set : []).map(x => String(x).slice(0, 80)).slice(0, N_DAY + N_SKIP);
+      const L = (Array.isArray(b.set) ? b.set : []).map(x => String(x).slice(0, 80)).slice(0, N_DAY + N_SKIP + N_PHOTO);
       if (L.length < 10) return J({ ok: false }, 400);
       await pipe([['SET', 't:set:' + T.day, JSON.stringify(L), 'NX'], ['SADD', 't:days', T.day]]);
       const [raw] = await pipe([['GET', 't:set:' + T.day]]); return J({ ok: true, set: JSON.parse(raw) });
     }
-    if (b.op === 'tans' || b.op === 'tskip') {      // ответ / пропуск в турнире
+    if (b.op === 'tans' || b.op === 'tskip' || b.op === 'tswap') {      // ответ / пропуск / замена образца без фото
       const T = tour(), d = T.day, me = key(b.nick), ref = String(b.ref || '').slice(0, 80);
       if (!T.active) return J({ ok: false, tour: T, error: 'Турнир сейчас не идёт' }, 409);
-      const [prof, setRaw, mineRaw, skips] = await pipe([['HGET', 'g:nick', me], ['GET', 't:set:' + d], ['HGETALL', `t:usr:${d}:${me}`], ['HGET', 't:skip:' + d, me]]);
+      const [prof, setRaw, mineRaw, skips, swaps] = await pipe([['HGET', 'g:nick', me], ['GET', 't:set:' + d], ['HGETALL', `t:usr:${d}:${me}`], ['HGET', 't:skip:' + d, me], ['HGET', 't:photo:' + d, me]]);
       if (!prof) return J({ ok: false, error: 'Сначала представьтесь' }, 403);
       let set = []; try { set = JSON.parse(setRaw) || []; } catch (e) { }
       if (!set.includes(ref)) return J({ ok: false, error: 'Образца нет в наборе дня' }, 400);
-      const M = pairs(mineRaw), answered = Object.values(M).filter(v => v !== '~skip').length;
+      const M = pairs(mineRaw), answered = Object.values(M).filter(v => !SERVICE(v)).length;
       if (M[ref] != null) return J({ ok: true, repeat: true, points: 0, answered, skips: +skips || 0 });
+      if (b.op === 'tswap') {
+        if ((+swaps || 0) >= N_PHOTO) return J({ ok: false, error: 'Замены закончились — используйте «Пропустить»', swaps: N_PHOTO }, 409);
+        const r = await pipe([['HSET', `t:usr:${d}:${me}`, ref, '~photo'], ['HINCRBY', 't:photo:' + d, me, 1], ['RPUSH', 't:log:' + d, JSON.stringify({ nick: me, ref, photo: 1, t: Date.now() })]]);
+        return J({ ok: true, swaps: +r[1], answered, skips: +skips || 0 });
+      }
       if (b.op === 'tskip') {
         if ((+skips || 0) >= N_SKIP) return J({ ok: false, error: 'Пропуски закончились', skips: N_SKIP }, 409);
         const r = await pipe([['HSET', `t:usr:${d}:${me}`, ref, '~skip'], ['HINCRBY', 't:skip:' + d, me, 1], ['RPUSH', 't:log:' + d, JSON.stringify({ nick: me, ref, skip: 1, t: Date.now() })]]);
@@ -138,7 +148,7 @@ export async function POST(req) {
       if (answered >= N_DAY) return J({ ok: false, error: 'Набор дня пройден', answered }, 409);
       const none = !b.choice || b.choice === '-', choice = none ? '-' : String(b.choice).slice(0, 40), own = !!b.own && !none;
       const [others] = await pipe([['HGETALL', `t:ans:${d}:${ref}`]]);
-      const O = pairs(others); delete O[me]; const ov = Object.values(O).filter(v => v !== '~skip');
+      const O = pairs(others); delete O[me]; const ov = Object.values(O).filter(v => !SERVICE(v));
       const n = ov.length, same = ov.filter(v => v === choice).length, pts = none ? 0 : own ? 3 : 1;
       const res = await pipe([['HSET', `t:ans:${d}:${ref}`, me, choice], ['HSET', `t:usr:${d}:${me}`, ref, choice],
         ['ZINCRBY', 't:lb', pts, me], ['ZINCRBY', 't:lb:' + d, pts, me], ['HINCRBY', 't:cnt', me, 1], ['HINCRBY', 't:cnt:' + d, me, 1], ['SADD', 't:days', d],
