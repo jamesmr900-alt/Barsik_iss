@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Maytoni · Инструменты комплектатора</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23111%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22%23b08d57%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/app.css?v=202612090930">
+<link rel="stylesheet" href="css/app.css?v=202612090948">
 </head>
 <body>
 <header class="top">
@@ -75,7 +75,7 @@
           <label id="cSrcArtL" hidden>Артикул источника<input id="cSrcArt" placeholder="3094"></label>
           <label id="cLmL" hidden>Поток, лм<input id="cLm" type="number" value="560"></label>
           <label id="cAngL" hidden>Угол, °<input id="cAng" type="number" value="110"></label>
-          <label>Файлы КСС (LDT, IES, ZIP)<input id="cLdt" type="file" multiple accept=".ldt,.LDT,.ies,.IES,.zip"></label>
+          <div class="fld">Файлы КСС (LDT, IES, ZIP)<label class="b file" id="cLdtBtn">📎 Выбрать файлы…<input id="cLdt" type="file" multiple accept=".ldt,.LDT,.ies,.IES,.zip" hidden></label></div>
         </div>
         <div class="row" style="margin-top:12px"><button class="b" id="cGo">Рассчитать</button><button class="b ghost" id="c3d" disabled>3D-вид</button><button class="b ghost" id="cPlan" disabled>В план</button><button class="b ghost" id="cToKp" disabled>Добавить в КП</button><button class="b ghost" id="cApply" hidden>Применить к проекту</button><span class="mute" id="cMsg"></span></div>
         <p class="mute" style="margin-top:10px">В утопленные светильники (Reif, Dot) и Share/Flint ставятся только лампы 38–40° или модули до 60°: широкие источники теряют до половины света в корпусе.</p>
@@ -106,7 +106,7 @@
 Подвесной латунь 3*E14 D600
 Блок питания 24В 100Вт DALI"></textarea>
         <div class="row" style="margin-top:8px">
-          <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">📎 Excel / PDF<input type="file" id="aFile" accept=".xlsx,.xls,.csv,.pdf,.txt" hidden></label>
+          <label class="b file">📎 Excel / PDF<input type="file" id="aFile" accept=".xlsx,.xls,.csv,.pdf,.txt" hidden></label>
           <button class="b" id="aListGo">Подобрать по списку</button><span class="mute" id="aMsg"></span></div>
         <p class="mute">Из PDF читается текстовый слой (сканы без текста не распознаются — для них используйте ассистента). Строки можно поправить перед подбором.</p>
       </div>
@@ -119,7 +119,7 @@
   <section data-p="chk" hidden>
     <div class="card">
       <div class="row"><button class="b ghost" id="kFromKp">Взять зоны из текущего КП</button>
-        <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">Загрузить КП (xlsx)<input type="file" id="kFile" accept=".xlsx,.xls,.csv" hidden></label>
+        <label class="b file">Загрузить КП (xlsx)<input type="file" id="kFile" accept=".xlsx,.xls,.csv" hidden></label>
         <button class="b ghost" id="kAdd">+ зона</button>
         <span class="mute">Замена для V2:</span>
         <label style="flex-direction:row;align-items:center;gap:4px">утопленный → <input id="kAltDeep" value="DL042-01-RD-W" style="width:140px"></label>
@@ -145,7 +145,7 @@
     <div class="card">
       <div class="row" style="margin-bottom:10px"><input id="kpTitle" style="flex:1;min-width:200px" placeholder="Название КП">
         <button class="b" id="kpX">Скачать xlsx</button>
-        <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">Загрузить xlsx<input type="file" id="kpFile" accept=".xlsx,.xls,.csv" hidden></label>
+        <label class="b file">Загрузить xlsx<input type="file" id="kpFile" accept=".xlsx,.xls,.csv" hidden></label>
         <input id="kpNew" placeholder="артикул" style="width:140px"><button class="b ghost" id="kpAdd">+ строка</button><button class="b ghost" id="kpClr">Очистить</button></div>
       <div id="kpBox"></div>
     </div>
@@ -159,7 +159,7 @@
         <button class="b" id="dPdf">КП в PDF с фото</button>
         <button class="b ghost" id="dDocx">Отчёт Word</button>
         <button class="b ghost" id="dSave">Сохранить проект</button>
-        <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">Открыть проект<input type="file" id="dLoad" accept=".json" hidden></label>
+        <label class="b file">Открыть проект<input type="file" id="dLoad" accept=".json" hidden></label>
         <span class="mute" id="dMsg"></span>
       </div>
       <p class="mute" style="margin-top:8px">Отчёт Word собирает всё, что сделано на странице: КП, проверку по зонам, замечания по правилам, светорасчёты с картами и планы расстановки. Проект — один файл со всеми данными: его можно открыть на другом устройстве или отправить коллеге.</p>
@@ -168,21 +168,21 @@
 </main>
 <footer>Цены — РРЦ 2026 из прайс-листов Maytoni. Расчёт оценочный (метод коэффициента использования, СП 52.13330.2016), не заменяет светотехнический проект.</footer>
 
-<script>window.ASSET_V = '202612090930';</script>
+<script>window.ASSET_V = '202612090948';</script>
 <script src="vendor/xlsx.full.min.js"></script>
-<script src="js/engine.js?v=202612090930"></script>
-<script src="js/help.js?v=202612090930"></script>
-<script src="js/help-content.js?v=202612090930"></script>
-<script src="js/ui.js?v=202612090930"></script>
-<script src="js/kits.js?v=202612090930"></script>
-<script src="js/track-shape.js?v=202612090930"></script>
-<script src="js/kp-import.js?v=202612090930"></script>
-<script src="js/project.js?v=202612090930"></script>
+<script src="js/engine.js?v=202612090948"></script>
+<script src="js/help.js?v=202612090948"></script>
+<script src="js/help-content.js?v=202612090948"></script>
+<script src="js/ui.js?v=202612090948"></script>
+<script src="js/kits.js?v=202612090948"></script>
+<script src="js/track-shape.js?v=202612090948"></script>
+<script src="js/kp-import.js?v=202612090948"></script>
+<script src="js/project.js?v=202612090948"></script>
 <script src="js/control/pricedata.js"></script>
 <script src="js/control/catalog.js"></script>
 <script src="js/control/engine.js"></script>
-<script src="js/docs.js?v=202612090930"></script>
-<script type="module" src="js/viz3d.js?v=202612090930"></script>
+<script src="js/docs.js?v=202612090948"></script>
+<script type="module" src="js/viz3d.js?v=202612090948"></script>
 <script>
 (async function () {
   const { $, esc, rub, kp } = MTUI;

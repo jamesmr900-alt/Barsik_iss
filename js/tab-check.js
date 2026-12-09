@@ -7,7 +7,7 @@
   box.innerHTML = `
   <div class="card"><h3>Проверка по правилам комплектации</h3>
     <div class="row"><button class="b" id="rGo">Проверить текущее КП</button>
-      <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">или файл КП<input type="file" id="rFile" accept=".xlsx,.xls,.csv" hidden></label>
+      <label class="b file">или файл КП<input type="file" id="rFile" accept=".xlsx,.xls,.csv" hidden></label>
       <span class="mute">Влажные зоны и IP, лампы к цокольным светильникам, угол ламп в утопленных, модули в накладных, лента и блоки питания, трек одной системы, протоколы, DALI, статусы прайса.</span></div>
     <div id="rOut" style="margin-top:10px"></div></div>
   <div class="card"><h3>Сравнение двух КП</h3>
@@ -21,7 +21,7 @@
   /* ---- КП из файла: Maytoni (Excel, PDF «NoFL00-…») — по помещениям и группам → проверка; чужой КП → «Аналоги» ---- */
   const imp = document.createElement('div'); imp.className = 'card'; imp.id = 'impCard';
   imp.innerHTML = `<h3>Проверка КП из файла</h3>
-    <div class="row"><label class="b" style="display:inline-flex;flex-direction:row;cursor:pointer">📎 Загрузить КП (Excel, PDF)<input type="file" id="iFile" accept=".xlsx,.xls,.csv,.pdf,.txt" hidden></label>
+    <div class="row"><label class="b file">📎 Загрузить КП (Excel, PDF)<input type="file" id="iFile" accept=".xlsx,.xls,.csv,.pdf,.txt" hidden></label>
     <span class="mute" id="iMsg">КП Maytoni (Excel со строками «артикул, наименование — кол-во» или PDF из CRM по помещениям) разбирается по помещениям и группам и проверяется. КП другого производителя откроется во вкладке «Аналоги»: по каждой позиции — 4 варианта Maytoni, затем проверка и рабочий вариант.</span></div>
     <div id="iOut" style="margin-top:10px"></div>`;
   sec.insertBefore(imp, sec.firstChild);

@@ -12,7 +12,7 @@
   el.innerHTML = `
   <div class="card"><h3>1. Лист проекта</h3>
     <div class="row">
-      <label class="b ghost" style="cursor:pointer">PDF / DWG проекта…<input type="file" id="dPdf" accept=".pdf,.dwg,.dxf" hidden></label>
+      <label class="b file">PDF / DWG проекта…<input type="file" id="dPdf" accept=".pdf,.dwg,.dxf" hidden></label>
       <label>Лист<select id="dPage" style="min-width:320px"><option value="">— загрузите PDF —</option></select></label>
       <label>Что считаем<select id="dMode"><option value="eui">розетки и выключатели (ЭУИ)</option><option value="light">светильники</option></select></label>
       <label title="Мелкие значки (лист крупного формата, масштаб 1:80–1:100) лучше различаются, если лист отрисовать крупнее. «Авто» — крупнее, когда значки в легенде совсем мелкие. Поиск при ×2 идёт дольше.">Чёткость<select id="dSharp"><option value="0">авто</option><option value="3">обычная</option><option value="6">×2 (мелкие значки)</option></select></label>

@@ -25,7 +25,7 @@
       <label style="flex-direction:row;align-items:center;gap:4px">Высота <input id="pH" type="number" step="0.01" style="width:70px"></label>
     </div>
     <div class="row" style="margin-bottom:8px">
-      <label class="b ghost sm" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">Подложка: план (PDF / картинка)<input type="file" id="pBg" accept=".pdf,image/*" hidden></label>
+      <label class="b file sm">Подложка: план (PDF / картинка)<input type="file" id="pBg" accept=".pdf,image/*" hidden></label>
       <button class="b ghost sm" id="pCal" title="Щёлкните две точки на плане и введите расстояние">Масштаб по двум точкам</button>
       <button class="b ghost sm" id="pOrg" title="Щёлкните левый верхний угол помещения на подложке">Угол помещения</button>
       <label style="flex-direction:row;align-items:center;gap:4px">прозрачность <input type="range" id="pOp" min="0.1" max="1" step="0.05" value="0.6" style="width:80px;padding:0"></label>

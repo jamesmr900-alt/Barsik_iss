@@ -84,7 +84,7 @@
   el.innerHTML = `
   <div class="card"><h3>1. Откуда взять розетки и выключатели</h3>
     <div class="row">
-      <label class="b ghost" style="cursor:pointer">PDF дизайн-проекта…<input type="file" id="vPdf" accept=".pdf" hidden></label>
+      <label class="b file">PDF дизайн-проекта…<input type="file" id="vPdf" accept=".pdf" hidden></label>
       <label>Страница <input id="vPage" type="number" min="1" style="width:70px" placeholder="авто"></label>
       <button class="b ghost" id="vRead">Прочитать страницу</button>
       <button class="b ghost" onclick="showTab('drw')" title="Найти значки на плане розеток: количество по помещениям и рамки по постам">По значкам на плане →</button>

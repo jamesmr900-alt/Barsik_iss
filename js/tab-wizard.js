@@ -8,7 +8,7 @@
     <h3>Помещения</h3>
     <div class="row" style="margin-bottom:8px">
       <button class="b ghost" id="wAdd">+ помещение</button>
-      <label class="b ghost" style="display:inline-flex;flex-direction:row;cursor:pointer;color:var(--ink)">📎 Экспликация (PDF / Excel)<input type="file" id="wFile" accept=".pdf,.xlsx,.xls,.csv" hidden></label>
+      <label class="b file">📎 Экспликация (PDF / Excel)<input type="file" id="wFile" accept=".pdf,.xlsx,.xls,.csv" hidden></label>
       <span class="mute" id="wMsg">Размеры — длина и ширина или площадь. Норма освещённости берётся по названию помещения.</span>
     </div>
     <div class="scroll" style="max-height:none"><table class="t" id="wTab"></table></div><datalist id="wModels"></datalist>
