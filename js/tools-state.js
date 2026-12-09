@@ -8,7 +8,7 @@
 
   function drawing() {
     const D = window.DRAWING; if (!D || !D.st) return null;
-    const st = D.st; if (!st.samples || (!st.samples.length && !st.dets.length)) return null;
+    const st = D.st; if (!st.samples || (!st.samples.length && !st.dets.length && !(st.lines || []).length)) return null;
     const c = D.counts ? D.counts() : {}, title = (st.titles || []).find(t => t.n === st.page);
     const samples = st.samples.map((s, i) => ({ i, label: s.label, kind: s.kind || (s.frame ? 'рамка' : ''), legend_qty: s.qty ?? undefined, on: !!s.on }));
     const by_room = {};
@@ -17,11 +17,12 @@
     const totals = {}; Object.values(by_room).forEach(o => Object.entries(o).forEach(([l, n]) => totals[l] = (totals[l] || 0) + n));
     const frames = safe(() => st.samples.some(s => s.kind === 'eui') && D.frameCounts ? D.frameCounts() : undefined);
     return { file: st.fileName || '', sheet: st.page, sheet_title: title ? title.t : '', mode: st.mode, rooms: (st.rooms || []).map(r => ({ name: r.name, area: r.area, floor: r.floor })),
-      samples, by_room, totals, frames_by_room: frames };
+      samples, by_room, totals, frames_by_room: frames, scale_mm_per_px: (st.scales || {})[st.page] || undefined,
+      lines: (st.lines || []).map(l => Object.assign({}, l, { pos: undefined })) };
   }
   function kpm() {
-    const K = window.KPM; if (!K || !K.types || !K.types.length) return null;
-    return { types: K.types.map(t => ({ label: t.label, article: t.a, name: nm(t.a), lamp: t.lamp || undefined })), counts_by_room: K.counts };
+    const K = window.KPM; if (!K || ((!K.types || !K.types.length) && !(K.lines || []).length)) return null;
+    return { lines: (K.lines || []).map(l => Object.assign({}, l, { pos: undefined })), types: K.types.map(t => ({ label: t.label, article: t.a, name: nm(t.a), lamp: t.lamp || undefined })), counts_by_room: K.counts };
   }
   function voltum() {
     const V = window.VOLTUM; if (!V || !V.rows || !V.rows.length) return null;

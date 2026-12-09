@@ -50,7 +50,7 @@
     const best = KITS.pickTier(c, 'средний') || c[0];
     return best ? out(best, `подобрано по типу «${kind}»`, c.slice().sort((a, b) => Math.abs(a.p - best.p) - Math.abs(b.p - best.p)).slice(0, 8)) : { a: '', why: 'не найдено', alts: [] };
   }
-  let types = [], counts = {}, rooms = [], tracks = [], built = [];
+  let types = [], counts = {}, rooms = [], tracks = [], built = [];   // tracks — треки и подсветка (окно LINEWIN, расчёт KITS.lineKit)
   el.innerHTML = `
   <div class="card"><h3>1. Светильники по чертежу</h3>
     <p class="mute" style="margin-top:0">Сюда передаются значки светильников со вкладки «По чертежу». Модель для каждого значка подобрана по описанию из проекта — проверьте и при необходимости замените (впишите артикул или выберите из вариантов).</p>
@@ -60,10 +60,10 @@
       <label>Цвет. темп. ламп<select id="kmCct"><option>3000</option><option>4000</option><option>2700</option></select></label></div>
   </div>
   <div class="card"><h3>2. Количество по помещениям</h3><div class="scroll" style="max-height:none"><table class="t" id="kmCounts"></table></div></div>
-  <div class="card"><h3>3. Трековые системы</h3>
-    <p class="mute" style="margin-top:0">Трек на чертеже обычно нарисован линией — впишите его здесь: помещение, систему, форму и длины сторон. Светильники трека считаются по числу или по освещённости помещения.</p>
+  <div class="card"><h3>3. Треки и подсветка</h3>
+    <p class="mute" style="margin-top:0">Приходят из «По чертежу» (окно «＋ трек» / «＋ подсветка») или добавляются здесь. Трек: форма, длины, потолок, система, светильники — несколько моделей на одном шинопроводе. Подсветка: назначение, форма, длины, потолок, профиль или без профиля.</p>
     <div class="scroll" style="max-height:none"><table class="t" id="kmTracks"></table></div>
-    <div class="row" style="margin-top:6px"><button class="b ghost" id="kmTrAdd">+ трек</button></div>
+    <div class="row" style="margin-top:6px"><button class="b ghost" id="kmTrAdd">＋ трек</button><button class="b ghost" id="kmStAdd">＋ подсветка</button></div>
   </div>
   <div class="row" style="margin:10px 0"><button class="b" id="kmGo">Собрать КП</button></div>
   <div id="kmOut"></div>`;
@@ -97,24 +97,21 @@
   }
   const SYS = () => KITS.trackSystems();
   function drawTracks() {
-    const rs = roomNames(), sel = (k, i, v, list) => `<select data-k="${k}" data-tr="${i}">${list.map(o => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
-    if (!tracks.length) { $('#kmTracks').innerHTML = '<tr><td class="mute">Треков нет.</td></tr>'; return; }
-    let h = '<tr><th>Помещение</th><th>Система</th><th>Монтаж</th><th>Форма и стороны</th><th>Цвет</th><th>Светильники</th><th></th></tr>';
-    tracks.forEach((t, i) => { const fx = t.fixtures || [];
-      h += `<tr><td>${sel('room', i, t.room, rs.length ? rs : ['Помещение'])}</td><td>${sel('system', i, t.system, SYS())}</td><td>${sel('mount', i, t.mount, ['накладной', 'встраиваемый', 'натяжной', 'подвесной'])}</td>
-      <td><button class="b ghost sm" data-trshape="${i}" title="Форма с рисунком и длины сторон">✎ ${esc(t.shape)}${t.count > 1 ? ` ×${t.count}` : ''}: ${esc(t.sides)} м</button></td><td>${sel('color', i, t.color, ['черн', 'бел'])}</td>
-      <td><button class="b ghost sm" data-trfx="${i}" title="Несколько моделей на одном шинопроводе">${fx.length ? esc(TRACKFX.text(fx)) : '＋ светильники (авто, если пусто)'}</button></td><td><button class="b ghost sm" data-trdel="${i}">✕</button></td></tr>`; });
+    if (!tracks.length) { $('#kmTracks').innerHTML = '<tr><td class="mute">Треков и подсветки нет.</td></tr>'; return; }
+    let h = '<tr><th>Помещение</th><th>Что</th><th>Потолок</th><th></th></tr>';
+    tracks.forEach((t, i) => { h += `<tr><td>${esc(t.room || '—')}</td><td>${esc(LINEWIN.label(t))}${t.kind === 'track' ? `<div class="mute">${esc(t.system || '')}${t.fixtures && t.fixtures.length ? ' · ' + esc(TRACKFX.text(t.fixtures)) : ''}</div>` : ''}</td><td>${esc(t.ceiling || '')}</td>
+      <td style="white-space:nowrap"><button class="b ghost sm" data-tre="${i}">✎</button> <button class="b ghost sm" data-trdel="${i}">✕</button></td></tr>`; });
     $('#kmTracks').innerHTML = h;
-    $('#kmTracks').querySelectorAll('select[data-tr]').forEach(x => x.onchange = () => { tracks[+x.dataset.tr][x.dataset.k] = x.value; });
     $('#kmTracks').querySelectorAll('[data-trdel]').forEach(x => x.onclick = () => { tracks.splice(+x.dataset.trdel, 1); drawTracks(); });
-    $('#kmTracks').querySelectorAll('[data-trshape]').forEach(x => x.onclick = async () => { const t = tracks[+x.dataset.trshape];
-      const v = await TRACKSHAPE.open({ system: t.system, value: { shape: t.shape, sides: String(t.sides).split(/[,;\s]+/).filter(Boolean), count: t.count || 1 } });
-      if (v) { t.shape = v.shape; t.sides = v.sides.join(', '); t.count = v.count; drawTracks(); } });
-    $('#kmTracks').querySelectorAll('[data-trfx]').forEach(x => x.onclick = async () => { const t = tracks[+x.dataset.trfx];
-      const v = await TRACKFX.open({ system: t.system, color: t.color, list: t.fixtures || [] }); if (v) { t.fixtures = v; drawTracks(); } });
+    $('#kmTracks').querySelectorAll('[data-tre]').forEach(x => x.onclick = () => edit(+x.dataset.tre));
+  }
+  function edit(i, kind) {
+    LINEWIN.open({ item: i != null ? tracks[i] : { kind, room: roomNames()[0] || '' }, rooms: roomNames(),
+      onSave: v => { if (i != null) tracks[i] = v; else { v.id = Date.now(); tracks.push(v); } if (v.room && !roomNames().includes(v.room)) rooms.push({ name: v.room }); drawTracks(); } });
   }
   $('#kmAdd').onclick = () => { types.push(Object.assign({ label: 'Светильник встраиваемый GU10' }, suggest('Светильник встраиваемый GU10'))); drawTypes(); };
-  $('#kmTrAdd').onclick = () => { tracks.push({ room: roomNames()[0] || 'Помещение', system: SYS().find(s => /23мм EXILITY$/.test(s)) || SYS()[0], mount: 'накладной', shape: 'линия', sides: '3', count: 1, color: 'черн', fixtures: [] }); drawTracks(); };
+  $('#kmTrAdd').onclick = () => edit(null, 'track');
+  $('#kmStAdd').onclick = () => edit(null, 'strip');
   /** Сборка КП: светильники и лампы по помещениям + треки. */
   function build() {
     const rows = [], warn = [], cct = +$('#kmCct').value, lamps = $('#kmLamps').checked;
@@ -145,16 +142,15 @@
       const f = MT.features(x); if (t.lamp && MT.get(t.lamp)) rows.push({ room: r, a: MT.get(t.lamp).a, qty: n * (f.nl || 1), note: `лампы к ${x.a} (из проекта)`, group: 'Лампы' }); else if (lamps && f.cap) { const lp = KITS.lampFor(f.cap, cct) || KITS.lampFor(f.cap); if (lp) rows.push({ room: r, a: lp.a, qty: n * (f.nl || 1), note: `лампы ${f.cap} к ${x.a}`, group: 'Лампы' }); else warn.push(`${x.a}: лампа ${f.cap} не найдена`); }
     });
     for (const t of tracks) {
-      const sides = String(t.sides).split(/[,;\s]+/).map(v => parseFloat(v.replace(',', '.'))).filter(v => v > 0), geo = KITS.trackShape(t.shape, sides, +t.count || 1);
-      if (!geo) { warn.push(`${t.room}: трек — впишите длины сторон`); continue; }
-      const total = geo.lines.reduce((s, l) => s + (l.circle ? Math.PI * l.circle / 1000 : l.runs.reduce((a, b) => a + b, 0)), 0);
-      let fixtures = (t.fixtures || []).filter(f => f.a && f.qty > 0 && MT.get(f.a));
-      if (!fixtures.length) { const tf = KITS.trackFixture(t.system, t.color, cct, null, 'средний'), n = +t.n > 0 ? +t.n : Math.max(2, Math.ceil(total / 0.8)); if (tf) fixtures = [{ a: tf.a, qty: n }]; warn.push(`${t.room}, трек: светильники не выбраны — подставлено ${fixtures.length ? TRACKFX.text(fixtures) : 'ничего'} (по 1 на 0,8 м)`); }
-      const tr = KITS.trackCalc({ system: t.system, mount: t.mount, color: t.color, lines: geo.lines, fixtures, room: t.room });
-      if (tr.error) { warn.push(`${t.room}: ${tr.error}`); continue; }
-      tr.rows.forEach(x => rows.push({ room: t.room, a: x.a, qty: x.qty, note: x.note, group: `Трек ${t.system.split(' ').pop()}` }));
-      (tr.warn || []).filter(w => !/Проверьте по каталогу/.test(w)).forEach(w => warn.push(`${t.room}, трек: ${w}`));
+      const r = KITS.lineKit(t);
+      if (r.error) { warn.push(`${t.room}: ${t.kind === 'track' ? 'трек' : 'подсветка'} — ${r.error}`); continue; }
+      r.rows.forEach(x => rows.push({ room: t.room, a: x.a, qty: x.qty, note: x.note, group: x.group }));
+      (r.warn || []).forEach(w => warn.push(`${t.room}, ${t.kind === 'track' ? 'трек' : 'подсветка'}: ${w}`));
     }
+    // по помещениям: светильники помещения, затем его трек и подсветка
+    const order = roomNames(); tracks.forEach(t => { if (t.room && !order.includes(t.room)) order.push(t.room); });
+    const ix = r => { const k = order.indexOf(r); return k < 0 ? 999 : k; };
+    rows.forEach((x, i) => { x._i = i; }); rows.sort((a, b) => ix(a.room) - ix(b.room) || a._i - b._i); rows.forEach(x => { delete x._i; });
     return { rows, warn };
   }
   $('#kmGo').onclick = () => {
@@ -173,10 +169,10 @@
       if (await MTUI.saveFile(fn, new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })]))) return; XLSX.writeFile(wb, fn); };
   };
   /** Из «По чертежу»: list — [{label, a?}], cnt — {помещение: {индекс: n}}, rs — [{name, S}]. */
-  function setFromDrawing(list, cnt, rs) {
+  function setFromDrawing(list, cnt, rs, lines) {
     types = list.map(t => { const s = t.a && MT.get(t.a) ? { a: MT.get(t.a).a, why: t.why || 'выбрано на чертеже', alts: suggest(t.label).alts, manual: !!t.manual } : suggest(t.label); return Object.assign({ label: t.label, lamp: t.lamp || '' }, s); });
-    counts = cnt; rooms = rs || []; built = []; $('#kmOut').innerHTML = ''; drawTypes(); drawTracks();
+    counts = cnt; rooms = rs || []; built = []; if (lines) tracks = lines.slice(); $('#kmOut').innerHTML = ''; drawTypes(); drawTracks();
   }
   drawTypes(); drawTracks();
-  window.KPM = { suggest, kindOf, setFromDrawing, build: () => build(), get types() { return types; }, get counts() { return counts; }, EUI_RX };
+  window.KPM = { get lines() { return tracks; }, addLine: (it) => { it.id = it.id || Date.now() + Math.random(); tracks.push(it); if (it.room && !roomNames().includes(it.room)) rooms.push({ name: it.room }); drawTracks(); }, suggest, kindOf, setFromDrawing, build: () => build(), get types() { return types; }, get counts() { return counts; }, EUI_RX };
 })();

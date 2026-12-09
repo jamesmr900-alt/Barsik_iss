@@ -8,7 +8,7 @@
   const el = document.querySelector('section[data-p="drw"]'); if (!el) return;
   let SC = 3;   // масштаб рендера листа: 3 px на pt (тонкие линии значков различимы); «чёткость ×2» — 6 px на pt (мелкие значки)
   const COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#9a6324', '#469990', '#800000', '#808000', '#000075', '#bfef45', '#fabed4'];
-  const st = { doc: null, page: 0, cv: null, ink: null, items: [], mode: 'eui', samples: [], dets: [], rooms: [], draft: null, hover: null, zones: null, walls: null, region: null, view: { s: 0.4, x: 0, y: 0 }, tool: 'pan', selSample: 0, selRoom: 0, hlRoom: -1, manual: {}, frameMan: {}, titles: [] };
+  const st = { doc: null, page: 0, cv: null, ink: null, items: [], mode: 'eui', samples: [], dets: [], rooms: [], draft: null, hover: null, zones: null, walls: null, region: null, view: { s: 0.4, x: 0, y: 0 }, tool: 'pan', selSample: 0, selRoom: 0, hlRoom: -1, manual: {}, frameMan: {}, titles: [], lines: [], scales: {}, lpts: [] };
   el.innerHTML = `
   <div class="card"><h3>1. Лист проекта</h3>
     <div class="row">
@@ -58,6 +58,9 @@
         <b style="display:block;margin-top:10px">Помещения</b>
         <div class="row" style="gap:4px;margin:4px 0"><button class="b ghost sm" id="dRoomAdd">+ помещение</button><button class="b ghost sm" id="dRoomAuto">из экспликации помещений</button></div>
         <div id="dRooms" class="mute" style="font-size:13px">—</div>
+        <b style="display:block;margin-top:10px">Треки и подсветка</b>
+        <div class="row" style="gap:4px;margin:4px 0"><button class="b ghost sm" id="dLnTrack" title="Окно трека: помещение, форма, длины (вписать или снять линейкой с чертежа), потолок, система, светильники">＋ трек</button><button class="b ghost sm" id="dLnStrip" title="Окно подсветки: помещение, назначение, форма, длины, потолок, профиль или без профиля">＋ подсветка</button></div>
+        <div id="dLines" class="mute" style="font-size:13px">Нет. Трек и подсветку на чертеже не ищем — добавьте окном: длины впишите или снимите линейкой 📏.</div>
       </div>
     </div>
   </div>
@@ -70,6 +73,7 @@
   /* ---------- загрузка ---------- */
   $('#dPdf').onchange = async e => { const f = e.target.files[0]; if (!f) return; SAVE.file(f); await loadFile(f); };
   async function loadFile(f) {
+    if (st.fileName !== f.name && !st.restoring) { st.lines = []; st.scales = {}; try { drawLines(); } catch (e) { } }
     st.fileName = f.name;
     if (/\.(dwg|dxf)$/i.test(f.name)) { await openDwg(f); return; }
     st.dwg = null;
@@ -107,7 +111,7 @@
       if (!st.cv || !st.fileName || st.restoring) return null;
       const sm = st.samples.map(q => { const o = {}; for (const k in q) if (!/^(g|_)/.test(k) && k !== 'extra') o[k] = q[k]; o.extra = (q.extra || []).map(e => ({ bb: e.bb, used: e.used, man: e.man })); return o; });
       const dets = st.dets.map(d => { const o = Object.assign({}, d); delete o.room; return o; });
-      return { v: 1, file: st.fileName, page: st.page, mode: st.mode, region: st.region, samples: sm, dets, rejected: st.rejected || [], manual: st.manual, frameMan: st.frameMan, rooms: st.rooms, learnSent: [...(st.learnSent || [])], t: Date.now() };
+      return { v: 1, file: st.fileName, page: st.page, mode: st.mode, region: st.region, samples: sm, dets, rejected: st.rejected || [], manual: st.manual, frameMan: st.frameMan, rooms: st.rooms, lines: st.lines, scales: st.scales, learnSent: [...(st.learnSent || [])], t: Date.now() };
     };
     async function tick() { if (busy) return; const o = snap(); if (!o) return; const j = JSON.stringify(Object.assign({}, o, { t: 0 })); if (j === last) return; busy = true; last = j; await put('state', o); busy = false; }
     setInterval(tick, 3000); addEventListener('beforeunload', () => { tick(); });
@@ -126,8 +130,8 @@
       $('#dPage').value = S.page; $('#dMode').value = S.mode || 'eui'; await $('#dOpen').onclick();
       st.samples = S.samples.map(q => { const c = SYM.cut(st.ink, q.bb); const o = Object.assign({}, q, { g: c.g, w: c.w, h: c.h }); o.extra = (q.extra || []).map(e => { const ce = SYM.cut(st.ink, e.bb); return Object.assign({}, e, { g: ce.g, w: ce.w, h: ce.h }); }); return o; });
       st.dets = S.dets || []; st.rejected = S.rejected || []; st.manual = S.manual || {}; st.frameMan = S.frameMan || {}; if (S.region) st.region = S.region;
-      if (S.rooms && S.rooms.length) st.rooms = S.rooms; st.learnSent = new Set(S.learnSent || []);
-      rebuildZones(); assignRooms(); drawRooms(); drawSamples(); drawGroups(); draw(); results();
+      if (S.rooms && S.rooms.length) st.rooms = S.rooms; st.lines = S.lines || []; st.scales = S.scales || {}; st.learnSent = new Set(S.learnSent || []);
+      rebuildZones(); assignRooms(); drawRooms(); drawLines(); drawSamples(); drawGroups(); draw(); results();
       setMsg(`Работа восстановлена: «${F.name}», лист ${S.page}, значков ${st.dets.length}${st.rejected.length ? `, удалённых вами ${st.rejected.length}` : ''}. Сохраняется сама; новый файл — кнопкой выше.`);
     } catch (e) { setMsg('Не удалось восстановить прошлую работу: ' + e.message + '. Откройте файл заново.'); }
     finally { st.restoring = false; SAVE.reset(); }
@@ -435,7 +439,9 @@
     }
     const cur = st.titles[st.page - 1], floor = cur ? cur.floor : 0, base = await st.doc.getPage(st.page), bvp = base.getViewport({ scale: 1 });
     let best = null;
-    const cands = st.titles.filter(p => p.kind === 'rooms' || p.n === st.page).sort((a, b) => (b.n === st.page) - (a.n === st.page) || (b.floor === floor) - (a.floor === floor));
+    let cands = st.titles.filter(p => p.kind === 'rooms' || p.n === st.page).sort((a, b) => (b.n === st.page) - (a.n === st.page) || (b.floor === floor) - (a.floor === floor));
+    // экспликация может быть на листе, не помеченном как «помещения» (обмерный план, план после перепланировки) — тогда ищем по всем листам того же формата
+    if (cands.length < 2) cands = cands.concat(st.titles.filter(p => !cands.includes(p) && p.n <= 80).sort((a, b) => Math.abs(a.n - st.page) - Math.abs(b.n - st.page)));
     for (const p of cands) {
       if (floor && p.floor && p.floor !== floor) continue;
       const pg = await st.doc.getPage(p.n), vp = pg.getViewport({ scale: 1 }); if (Math.abs(vp.width - bvp.width) > 2 || Math.abs(vp.height - bvp.height) > 2) continue;
@@ -781,10 +787,73 @@
     // зоны помещений: цветная точка у значка
     st.rooms.forEach((rm, i) => { if (rm.x == null) return; ctx.fillStyle = i === st.selRoom ? '#e67e22' : '#2c3e50'; ctx.beginPath(); ctx.arc(rm.x, rm.y, 7 / st.view.s, 0, 7); ctx.fill();
       ctx.font = `bold ${13 / st.view.s}px system-ui`; ctx.lineWidth = 3 / st.view.s; ctx.strokeStyle = '#fff'; ctx.strokeText(rm.name, rm.x + 10 / st.view.s, rm.y + 4 / st.view.s); ctx.fillText(rm.name, rm.x + 10 / st.view.s, rm.y + 4 / st.view.s); });
+    paintLines(ctx);
     if (st.hl) { ctx.strokeStyle = '#ff00aa'; ctx.lineWidth = lw * 3; st.hl.forEach(d => ctx.strokeRect(d.x - 4, d.y - 4, d.w + 8, d.h + 8)); }
     if (drag && drag.rect) { ctx.strokeStyle = '#e67e22'; ctx.lineWidth = lw; ctx.strokeRect(drag.rect.x, drag.rect.y, drag.rect.w, drag.rect.h); }
     ctx.restore();
   }
+  /* ---------- Треки и подсветка: окно LINEWIN, масштаб листа, линейка, выбор помещения щелчком ---------- */
+  const mmPx = () => (st.scales || {})[st.page] || 0;
+  const scaleText = () => mmPx() ? `1 px = ${mmPx().toFixed(2)} мм` : 'не задан';
+  let lcb = null;
+  function lineTool(t, cb) { st.lpts = []; lcb = cb; setTool(t); cv.style.cursor = 'crosshair'; }
+  function lineClick(x, y, e) {
+    if (st.tool === 'lpick') { const ri = roomAt(x, y), R = ri != null && ri >= 0 ? st.rooms[ri] : null; setTool('pan'); const cb = lcb; lcb = null; if (cb) cb(R ? R.name : '', { x, y }); return; }
+    st.lpts.push([x, y]);
+    if (st.lpts.length < 2) { draw(); return; }
+    const [[x0, y0], [x1, y1]] = st.lpts, px = Math.hypot(x1 - x0, y1 - y0), mid = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    st.lastMeas = { a: [x0, y0], b: [x1, y1] }; st.lpts = []; st.hover = null; setTool('pan');
+    const cb = lcb; lcb = null;
+    if (cb && cb.cal) { askMM(e, px, mid, cb); return; }
+    if (cb) cb(mmPx() ? px * mmPx() / 1000 : null, mid);
+    draw();
+  }
+  /** Ввод «это расстояние, мм» рядом с точкой щелчка — без системных окон. */
+  function askMM(e, px, mid, cb) {
+    const box = document.createElement('div'), r = cv.getBoundingClientRect();
+    box.style.cssText = `position:fixed;left:${Math.min(innerWidth - 260, e.clientX + 10)}px;top:${Math.min(innerHeight - 60, e.clientY + 10)}px;z-index:9600;background:#fff;border:1px solid #888;border-radius:8px;padding:6px 8px;box-shadow:0 4px 16px rgba(0,0,0,.2);font-size:13px`;
+    box.innerHTML = `Это расстояние, мм: <input type="number" style="width:80px" autofocus> <button class="b sm">OK</button> <button class="b ghost sm">✕</button>`;
+    document.body.appendChild(box); const inp = box.querySelector('input'); inp.focus();
+    const ok = () => { const v = +inp.value; box.remove(); if (v > 0) { st.scales = st.scales || {}; st.scales[st.page] = v / px; setMsg(`Масштаб листа задан: 1 px = ${(v / px).toFixed(2)} мм. Теперь длины можно снимать линейкой 📏.`); } if (cb) cb(v > 0); draw(); };
+    box.querySelectorAll('button')[0].onclick = ok; box.querySelectorAll('button')[1].onclick = () => { box.remove(); if (cb) cb(false); };
+    inp.onkeydown = ev => { if (ev.key === 'Enter') ok(); if (ev.key === 'Escape') { box.remove(); if (cb) cb(false); } };
+  }
+  function paintLines(c) {
+    const s = st.view.s;
+    if (/^l(meas|cal)$/.test(st.tool) && st.lpts.length === 1 && st.hover) { c.strokeStyle = '#d35400'; c.lineWidth = 2.5 / s; c.setLineDash([6 / s, 4 / s]); c.beginPath(); c.moveTo(...st.lpts[0]); c.lineTo(...st.hover); c.stroke(); c.setLineDash([]);
+      if (mmPx()) { const L = Math.hypot(st.hover[0] - st.lpts[0][0], st.hover[1] - st.lpts[0][1]) * mmPx(); c.font = `bold ${14 / s}px system-ui`; c.fillStyle = '#d35400'; c.fillText(Math.round(L) + ' мм', st.hover[0] + 8 / s, st.hover[1] - 8 / s); } }
+    (st.lpts || []).forEach(p => { c.fillStyle = '#d35400'; c.beginPath(); c.arc(p[0], p[1], 5 / s, 0, 7); c.fill(); });
+    (st.lines || []).forEach((it, i) => { if (it.page && it.page !== st.page) return; const R = st.rooms.find(r => r.name === it.room); const p = it.pos || (R && R.x != null ? { x: R.x, y: R.y + (24 + i * 18) / s } : null); if (!p) return;
+      const t = (it.kind === 'track' ? '▬ ' : '┅ ') + LINEWIN.label(it); c.font = `bold ${12 / s}px system-ui`; const w = c.measureText(t).width;
+      c.fillStyle = it.kind === 'track' ? 'rgba(17,17,17,.85)' : 'rgba(211,84,0,.88)'; c.fillRect(p.x - 3 / s, p.y - 13 / s, w + 6 / s, 17 / s); c.fillStyle = '#fff'; c.fillText(t, p.x, p.y); });
+  }
+  function lineWin(kind, idx) {
+    if (!window.LINEWIN) return;
+    const it = idx != null ? st.lines[idx] : { kind, room: (st.rooms[st.selRoom] || {}).name || '' };
+    LINEWIN.open({ item: it, rooms: st.rooms.map(r => r.name),
+      pickRoom: cb => lineTool('lpick', (name, p) => { if (p) LINEWIN.current && (LINEWIN.current.item.pos = { x: p.x, y: p.y }); cb(name); }),
+      measure: cb => { if (!mmPx()) { cb(null); return; } lineTool('lmeas', (m, mid) => { if (LINEWIN.current && mid && !LINEWIN.current.item.pos) LINEWIN.current.item.pos = { x: mid.x, y: mid.y }; cb(m); }); },
+      scale: { text: scaleText, calibrate: done => { const f = ok => done && done(ok); f.cal = true; lineTool('lcal', f); } },
+      onSave: v => { v.page = v.page || st.page; if (idx != null) st.lines[idx] = v; else { v.id = Date.now(); st.lines.push(v); } drawLines(); draw(); setMsg('Сохранено. Список — справа, «Треки и подсветка»; в КП уходит вместе со светильниками.'); } });
+  }
+  function drawLines() {
+    const b = $('#dLines'); if (!b) return;
+    if (!st.lines.length) { b.innerHTML = 'Нет. Трек и подсветку на чертеже не ищем — добавьте окном: длины впишите или снимите линейкой 📏.'; return; }
+    b.innerHTML = st.lines.map((it, i) => `<div class="row" style="gap:4px;margin:2px 0;align-items:flex-start"><span style="flex:1;color:var(--ink)"><b>${esc(it.room || '—')}</b>: ${esc(LINEWIN.label(it))}</span><button class="b ghost sm" data-lne="${i}" title="Изменить">✎</button><button class="b ghost sm" data-lnd="${i}" title="Удалить">✕</button></div>`).join('') +
+      `<button class="b sm" id="dLnToK" style="margin-top:6px" title="Светильники, треки и подсветка — в одно КП по помещениям">Всё → «КП Maytoni»</button>`;
+    b.querySelectorAll('[data-lne]').forEach(x => x.onclick = () => lineWin(null, +x.dataset.lne));
+    b.querySelectorAll('[data-lnd]').forEach(x => x.onclick = () => { st.lines.splice(+x.dataset.lnd, 1); drawLines(); draw(); });
+    const tk = $('#dLnToK'); if (tk) tk.onclick = () => toKPM();
+  }
+  /** Светильники (если найдены) + треки и подсветка → «КП Maytoni». */
+  function toKPM() {
+    const a = st._kpm || { list: [], cnt: {}, rooms: [] };
+    const rooms = a.rooms.slice(); st.lines.forEach(l => { if (l.room && !rooms.some(r => r.name === l.room)) { const R = st.rooms.find(x => x.name === l.room); rooms.push({ name: l.room, S: R && R.S ? R.S : '' }); } });
+    KPM.setFromDrawing(a.list, a.cnt, rooms, st.lines.map(l => Object.assign({}, l)));
+    showTab('kpm'); MTUI.toast && MTUI.toast('Переданы в «КП Maytoni»: ' + [a.list.length ? 'светильники' : '', st.lines.length ? `треки и подсветка (${st.lines.length})` : ''].filter(Boolean).join(', '));
+  }
+  $('#dLnTrack').onclick = () => lineWin('track');
+  $('#dLnStrip').onclick = () => lineWin('strip');
   const FCOL = { 1: '#7f8c8d', 2: '#16a085', 3: '#2980b9', 4: '#e67e22', 5: '#8e44ad' };
   /** Рамки ЭУИ на плане: цвет — по числу постов, ручные — сплошной линией потолще. */
   function drawFrames(ctx, lw, fs) {
@@ -800,7 +869,8 @@
     st.view.x = mx - (mx - st.view.x) * k; st.view.y = my - (my - st.view.y) * k; st.view.s *= k; draw(); }, { passive: false });
   cv.addEventListener('pointerdown', e => { if (!st.cv) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, [x, y] = toImg(mx, my); cv.setPointerCapture(e.pointerId);
     drag = { mx, my, x, y, vx: st.view.x, vy: st.view.y, moved: false }; });
-  cv.addEventListener('pointermove', e => { if (st.tool === 'poly' && st.draft && !drag) { const r = cv.getBoundingClientRect(); st.hover = toImg(e.clientX - r.left, e.clientY - r.top); draw(); }
+  cv.addEventListener('pointermove', e => { if (/^l(meas|cal)$/.test(st.tool) && st.lpts.length === 1 && !drag) { const r = cv.getBoundingClientRect(); st.hover = toImg(e.clientX - r.left, e.clientY - r.top); draw(); }
+    if (st.tool === 'poly' && st.draft && !drag) { const r = cv.getBoundingClientRect(); st.hover = toImg(e.clientX - r.left, e.clientY - r.top); draw(); }
     if (!drag) return; const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; if (Math.hypot(mx - drag.mx, my - drag.my) > 3) drag.moved = true;
     if (st.tool === 'pan' || e.buttons === 4) { st.view.x = drag.vx + mx - drag.mx; st.view.y = drag.vy + my - drag.my; draw(); return; }
     if (st.tool === 'sample' || st.tool === 'region' || st.tool === 'rbox' || st.tool === 'more' || st.tool === 'frame') { const [x, y] = toImg(mx, my); drag.rect = { x: Math.min(x, drag.x), y: Math.min(y, drag.y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y) }; draw(); } });
@@ -836,6 +906,7 @@
       else { st.draft = st.draft || []; const f = st.draft[0];
         if (st.draft.length > 2 && Math.hypot(x - f[0], y - f[1]) < 12 / st.view.s) setPoly(st.draft); else st.draft.push([x, y]); }
     }
+    else if (!d.moved && /^l(pick|meas|cal)$/.test(st.tool)) lineClick(x, y, e);
     else if (!d.moved && st.tool === 'room' && st.rooms[st.selRoom]) { Object.assign(st.rooms[st.selRoom], { x, y }); rebuildZones(); drawRooms(); results(); }
     draw();
   });
@@ -1011,6 +1082,8 @@
     }
     h += `<tr><td><b>Итого</b></td>${act.map(o => `<td><b>${tot[o.i] || 0}</b>${o.s.qty != null ? `<span class="mute"> / ${o.s.qty}</span>` : ''}</td>`).join('')}${act.some(o => o.s.kind === 'eui') ? '<td></td>' : ''}</tr></table></div>`;
     const hasE = act.some(o => o.s.kind === 'eui'), hasL = act.some(o => o.s.kind === 'light');
+    { const L = act.filter(o => o.s.kind === 'light'), cnt = {}; for (const r of rooms) L.forEach((o, j) => { const n = finalN(r, o.i, (c[r] || {})[o.i] || 0); if (n > 0) (cnt[r] = cnt[r] || {})[j] = n; });
+      st._kpm = { list: L.map(o => ({ label: o.s.label, a: o.s.a, why: o.s.why, manual: o.s.manualA, lamp: o.s.lamp })), cnt, rooms: rooms.map(r => { const R = st.rooms.find(x => x.name === r); return { name: r, S: R && R.S ? R.S : '' }; }) }; }
     h += (hasE ? `<p class="mute">${st.frameLbl && st.frameLbl.length ? `Рамки — группы значков вплотную; число постов — по подписи «Р-0N» рядом (подписей на плане: ${st.frameLbl.length}).${st.frameDiag && st.frameDiag.length ? ' Проверьте: ' + esc(st.frameDiag.slice(0, 8).join('; ')) + (st.frameDiag.length > 8 ? '…' : '') : ''}` : 'Рамки: значки, стоящие вплотную, считаются одной рамкой (число значков = число постов). Проверьте на плане — рамки обведены и подписаны «N п.».'}</p>` : '') +
       (hasE ? `<p class="mute" style="margin:4px 0">Рамка посчитана неверно — инструмент «▣ рамка ЭУИ»: обведите значки одной рамки, число постов исправится. Ручных рамок: ${new Set(st.dets.filter(d => d.fg).map(d => d.fg)).size}${st.dets.some(d => d.fg) ? ' · <a href="#" id="dFgReset">сбросить ручные рамки</a>' : ''}</p>` : '') +
       (hasE ? sheetPick() : '') +
@@ -1050,8 +1123,8 @@
     const tk = $('#dToK'); if (tk) tk.onclick = () => { commitLearn('light');
       const L = act.filter(o => o.s.kind === 'light'), cnt = {};
       for (const r of rooms) L.forEach((o, j) => { const n = finalN(r, o.i, (c[r] || {})[o.i] || 0); if (n > 0) (cnt[r] = cnt[r] || {})[j] = n; });
-      KPM.setFromDrawing(L.map(o => ({ label: o.s.label, a: o.s.a, why: o.s.why, manual: o.s.manualA, lamp: o.s.lamp })), cnt, rooms.map(r => { const R = st.rooms.find(x => x.name === r); return { name: r, S: R && R.S ? R.S : '' }; }));
-      showTab('kpm'); MTUI.toast && MTUI.toast('Светильники переданы в «КП Maytoni»');
+      st._kpm = { list: L.map(o => ({ label: o.s.label, a: o.s.a, why: o.s.why, manual: o.s.manualA, lamp: o.s.lamp })), cnt, rooms: rooms.map(r => { const R = st.rooms.find(x => x.name === r); return { name: r, S: R && R.S ? R.S : '' }; }) };
+      toKPM();
     };
   }
   /* ---------- «На весь экран»: лист + инструменты + образцы; второй лист рядом (экспликация) ---------- */
@@ -1114,5 +1187,5 @@
   })();
   setTimeout(() => { restore(); }, 200);
   window.addEventListener('tab-shown', e => { if (e.detail === 'drw') { if (st.cv && !st.view.s) fit(); draw(); } });
-  window.DRAWING = { setFrame: r => setFrame({ x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] }), frameClusters: () => frameClusters(), frameCounts: () => frameCounts(), setRoomPoly: (i, P) => { st.selRoom = i; setPoly(P); }, roomAt, addSampleRect: (label, r) => { const bx = { x0: r[0], y0: r[1], x1: r[2], y1: r[3] }, bb = (st.mode === 'eui' && SYM.squareIn(st.ink, bx)) || SYM.cropIcon(st.ink, bx) || { x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] }; const s = addSample(label, bb, null); s.man = true; drawSamples(); draw(); return s; }, st, results, autoRooms, frameInfo: () => frameCounts(), counts: () => counts() };
+  window.DRAWING = { get st() { return st; }, lineWin, drawLines, toKPM, setFrame: r => setFrame({ x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] }), frameClusters: () => frameClusters(), frameCounts: () => frameCounts(), setRoomPoly: (i, P) => { st.selRoom = i; setPoly(P); }, roomAt, addSampleRect: (label, r) => { const bx = { x0: r[0], y0: r[1], x1: r[2], y1: r[3] }, bb = (st.mode === 'eui' && SYM.squareIn(st.ink, bx)) || SYM.cropIcon(st.ink, bx) || { x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] }; const s = addSample(label, bb, null); s.man = true; drawSamples(); draw(); return s; }, st, results, autoRooms, frameInfo: () => frameCounts(), counts: () => counts() };
 })();
