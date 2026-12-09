@@ -214,9 +214,10 @@ window.ANALOGS = (() => {
     return { positions: P.map(q => ({ room: q.room || '', current: q.current || '', shown: q.list.map(i => i.article) })), window: 'окно поверх страницы, позиции по очереди' };
   }
   /** Что пользователи выбирали как похожее на артикул (игра и чат): [{article, votes}] */
-  async function similarTo(a) {
+  async function similarTo(a, skipTourDay) {     // skipTourDay — не учитывать ответы турнира этого дня (по ним можно подсмотреть)
     await loadShared(); const v = {}, seen = new Set();
     for (const ev of [...local(), ...SHARED]) {
+      if (skipTourDay && ev.tour === skipTourDay) continue;
       const key = ev.t + '|' + ev.chosen + '|' + (ev.shown || []).join(',') + '|' + (ev.refArt || ''); if (seen.has(key)) continue; seen.add(key);
       if (!ev.chosen) continue;
       if (ev.refArt === a) v[ev.chosen] = (v[ev.chosen] || 0) + 1;
