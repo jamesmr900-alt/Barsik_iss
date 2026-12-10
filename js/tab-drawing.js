@@ -175,12 +175,23 @@
       const icon0 = Object.assign({}, r.icon);
       // высота ячейки — по линиям таблицы над и под подписью (строки бывают в 2–3 строки текста)
       { const x0 = Math.max(0, Math.round(r.icon.x0)), x1 = Math.min(st.ink.w - 1, Math.round(r.icon.x1)), full = y => { let c = 0; for (let x = x0; x <= x1; x++) c += st.ink.g[y * st.ink.w + x] > 0.3; return c > (x1 - x0 + 1) * 0.6; };
-        let up = -1, dn = -1; for (let y = Math.round(r.y - r.h * 0.3); y > r.y - r.h * 5 && y > 0; y--) if (full(y)) { up = y; break; }
-        for (let y = Math.round(r.y + r.h * 0.1); y < r.y + r.h * 6 && y < st.ink.h - 1; y++) if (full(y)) { dn = y; break; }
-        if (!SYM.cfg.noClamp && up > 0 && up < icon0.y0 - r.h * 0.6) up = -1; if (SYM.cfg.noClamp) {} else if (dn > icon0.y1 + r.h * 0.6) dn = -1;   // линия дальше середины до соседней строки — это уже чужая ячейка (полоса «Подсветка», значок следующей строки)
+        const wide = y => { if (SYM.cfg.noWide) return true; let c = 0, n = 0; for (let x = Math.round(r.x + 2); x < r.x + r.h * 3 && x < st.ink.w; x++) { n++; c += st.ink.g[y * st.ink.w + x] > 0.3; } return n > 4 && c > n * 0.8; };
+        const seek = f => { let u = -1, d = -1; for (let y = Math.round(r.y - r.h * 0.3); y > r.y - r.h * 5 && y > 0; y--) if (f(y)) { u = y; break; }
+          for (let y = Math.round(r.y + r.h * 0.1); y < r.y + r.h * (f === fw ? 9 : 6) && y < st.ink.h - 1; y++) if (f(y)) { d = y; break; } return [u, d]; };
+        // линия строки таблицы идёт и под подписью; край квадратного значка — только в колонке значка
+        const fw = y => full(y) && wide(y); let [up, dn] = seek(fw); const wU = up > 0, wD = dn > 0; if (up < 0 || dn < 0) { const o = seek(full); if (up < 0) up = o[0]; if (dn < 0) dn = o[1]; }
+        if (!SYM.cfg.noClamp && !wU && up > 0 && up < icon0.y0 - r.h * 0.6) up = -1; if (SYM.cfg.noClamp || wD) {} else if (dn > icon0.y1 + r.h * 0.6) dn = -1;   // линия дальше середины до соседней строки — это уже чужая ячейка (полоса «Подсветка», значок следующей строки)
+        if (up > 0 && dn > up && !SYM.cfg.noCellX) {   // ячейка значка целиком: вертикальные линии таблицы слева и справа (окно по шапке «УО» режет значок пополам)
+          const vfull = x => { let c = 0, n = 0; for (let y = up + 3; y < dn - 2; y++) { n++; c += st.ink.g[y * st.ink.w + x] > 0.3; } return n > 4 && c > n * 0.92; };
+          const cx = Math.round((icon0.x0 + icon0.x1) / 2); let L = -1, R = -1;
+          for (let x = cx; x > cx - r.h * 8 && x > 0; x--) if (vfull(x)) { L = x; break; }
+          for (let x = cx + 1; x < cx + r.h * 8 && x < st.ink.w - 1; x++) if (vfull(x)) { R = x; break; }
+          if (L > 0 && R > L + r.h && R <= r.x + 2 && R - L < r.h * 9) { r.icon.x0 = L; r.icon.x1 = R; r.icon.cell = true; } }
         if (up > 0 && dn > up) { r.icon.y0 = up + 1; r.icon.y1 = dn - 1;
           if (r.qty == null && lg.qh) { const q = st.items.find(i => /^\d{1,4}$/.test(i.s) && Math.abs(i.x + i.w / 2 - (lg.qh.x + lg.qh.w / 2)) < lg.qh.w + i.h * 2 && i.y > up && i.y < dn); if (q) r.qty = +q.s; } } }
       const b1 = SYM.cropIcon(st.ink, r.icon), b0 = SYM.cropIcon(st.ink, icon0);
+      if (r.icon.cell && lg.rows.some(q => q !== r && q._cell === r.icon.y0 + ':' + r.icon.x0)) continue;   // перенос строки в ячейке («1х» / «RJ45/») — та же ячейка, не новая позиция
+      if (r.icon.cell) r._cell = r.icon.y0 + ':' + r.icon.x0;
       let bb = b1 && b0 ? (b0.w * b0.h <= b1.w * b1.h ? b0 : b1) : b1 || b0; if (!bb) continue;
       // значок упёрся в левый край окна — колонка значков шире обычного (таблица без шапки): расширить окно влево
       if (bb.x <= Math.max(r.icon.x0, icon0.x0) + 2) { const wi = Object.assign({}, r.icon, { x0: r.icon.x0 - r.h * 2 }), bw = SYM.cropIcon(st.ink, wi); if (bw && bw.w > bb.w) bb = bw; }   // из двух вариантов ячейки — более точный (меньший)
@@ -192,7 +203,7 @@
       if (st.legendFrom && !kindRx(st.mode).test(r.label)) continue;   // с чужого листа — только позиции своего вида
       let m = markIn({ x0: Math.min(r.icon.x0, icon0.x0) - 2, x1: Math.max(r.icon.x1, icon0.x1) + 2, y0: Math.min(r.icon.y0, icon0.y0), y1: Math.max(r.icon.y1, icon0.y1) });
       // колонка «Марка» левее значка (таблица «Марка | Обозначение | Изображение | Описание»): марка вида «Р-1», «В-3» — с цифрой
-      if (!m) { const m2 = markIn({ x0: r.x - st.cv.width * 0.2, x1: r.x - 2, y0: Math.min(r.icon.y0, icon0.y0), y1: Math.max(r.icon.y1, icon0.y1) }); if (m2 && /^[A-Za-zА-ЯЁа-яё]{1,3}\s*[-.]\s*\d{1,2}[а-яa-z]?$/.test(m2.s.trim()) && !/^[РP]\s*-\s*0\d$/i.test(m2.s.trim())) m = m2; }   // «Р-0N» — подпись рамки, не марка   // буквы + номер («Р-1», «В.3»), не номер строки «1.»
+      if (!m) { const m2 = markIn({ x0: r.x - st.cv.width * 0.2, x1: r.x - 2, y0: Math.min(r.icon.y0, icon0.y0), y1: Math.max(r.icon.y1, icon0.y1) }); if (m2 && /^[A-Za-zА-ЯЁа-яё]{1,3}\s*[-.]\s*\d{1,2}[а-яa-z]?$/.test(m2.s.trim()) && !/^[РP]\s*-\s*0\d$/i.test(m2.s.trim()) && (SYM.cfg.noMarkPlan || textBoxes().filter(b => b.s === m2.s).length >= 2)) m = m2; }   // марка — только если она есть и на плане; «В-1» только в таблице — это код типа, значок — в колонке УО   // «Р-0N» — подпись рамки, не марка   // буквы + номер («Р-1», «В.3»), не номер строки «1.»
       if (st.mode === 'eui' && !m) { if (!SYM.cfg.noStub) stubTrim(bb); squareTrim(bb); }   // значок ЭУИ в квадрате: без «флажка» над ним (на плане флажки рисуют иначе)
       const smp = addSample(r.label, bb, r.qty); if (m) setMark(smp, m); if (st.legendFrom) smp.fromSheet = st.legendFrom;
       // лист ЭУИ: LED-лента в легенде — это линия, а не значок: не искать (галочку можно включить)
