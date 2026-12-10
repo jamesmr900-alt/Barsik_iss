@@ -62,10 +62,14 @@
     const near = i => !head || (i.y > head.y - head.h && i.y < head.y + head.h * 8 && Math.abs(i.x - head.x) < W * 0.35);
     const uo = items.find(i => /^УО$/i.test(i.s) && near(i)) || items.find(i => /^(обознач|усл\.?(\s|$)|усл\.?\s*об|2d|символ|изображ|знак)/i.test(i.s) && i.s.length <= 16 && near(i));   // заголовок колонки, а не подпись «Обозначение группы светильников»
     const qh = items.find(i => /^(кол|коли)/i.test(i.s) && !/уч/i.test(i.s) && (!head || (i.y > head.y - head.h && i.y < head.y + head.h * 8))), rightLim = qh ? qh.x - 2 : 1e9;
+    // подписи со строчной буквы («переключатель одноклавишный») под «Условными обозначениями» — позиции, если над ними нет начала той же подписи (это не перенос строки)
+    const uoHead = head && /условные\s+обозначени/i.test(head.s);
+    const lowOk = it => uoHead && !S.cfg.noLowLeg && it.y > head.y && it.y < head.y + head.h * 30 && Math.abs(it.x - head.x) < W * 0.12
+      && !items.some(o => o !== it && o.y < it.y - it.h * 0.5 && o.y > it.y - it.h * 1.9 && Math.abs(o.x - it.x) < it.h * 1.2 && TYPE_RX.test(o.s) && !/[.:]$/.test(o.s));
     for (const ln of lines) {
       for (let k = 0; k < ln.items.length; k++) {
         const it = ln.items[k]; if (/^(вывод|электровывод|э-вывод)/i.test(it.s)) stops.push(it);   // строка «Вывод провода» — не позиция, но граница соседних ячеек
-        if (!TYPE_RX.test(it.s) || /^(вывод|электровывод|э-вывод|кабель(?!-?\s*канал)|короб|щит)/i.test(it.s) || /^[а-яё(]/.test(it.s) || /\+7|e-?mail|www\.|тел\.?\s*:|телефон\s*:/i.test(ln.s)) continue;
+        if (!TYPE_RX.test(it.s) || /^(вывод|электровывод|э-вывод|кабель(?!-?\s*канал)|короб|щит)/i.test(it.s) || /^[а-яё(]/.test(it.s) && !lowOk(it) || /\+7|e-?mail|www\.|тел\.?\s*:|телефон\s*:/i.test(ln.s)) continue;
         if (head && (it === head || it.s === head.s || it.y < head.y - 2 || Math.abs(it.x - head.x) > W * 0.25)) continue;    // только в блоке обозначений (сам заголовок «Спецификация розеток…» — не позиция)
         if (qh && (it.x > rightLim || it.x < qh.x - W * 0.3)) continue;
         let label = it.s, j = k + 1, qty = null;
@@ -73,7 +77,7 @@
         for (; j < ln.items.length; j++) { if (qh && ln.items[j].x > qh.x + qh.w + it.h * 3) break; if (!qh && ln.items[j].x - (ln.items[j - 1].x + ln.items[j - 1].w) > it.h * 6) break;   // без колонки «Кол-во» число дальше — размер на плане, не количество
           if (/^\d{1,4}$/.test(ln.items[j].s)) { qty = +ln.items[j].s; break; } }
         { const dup = rows.findIndex(r => Math.abs(r.y - it.y) < it.h * 0.5);   // в одной строке легенды — одна позиция (кабель-канал уступает)
-          if (dup >= 0) { if (rows[dup].cable && !/^кабель/i.test(it.s)) rows.splice(dup, 1); else continue; } }
+          if (dup >= 0) { if (rows[dup].cable && !/^кабель/i.test(it.s) || rows[dup].label.length <= 4 && it.s.length > 6 && !S.cfg.noShortDup) rows.splice(dup, 1); else continue; } }   // «int» — сам значок-надпись, подпись справа
         // ячейка значка: колонка «УО / Усл. об. / 2D-символ» (слева или справа от подписи), иначе — слева от подписи
         let left = uo ? uo.x - it.h * 0.6 : it.x - it.h * 4.2, right = it.x - it.h * 0.25;
         if (uo && uo.x > it.x + it.h) { left = uo.x - it.h * 1.2; right = uo.x + Math.max(uo.w, it.h * 3) + it.h * 1.2; }
@@ -333,6 +337,97 @@
   /** Цвет заливки образца (в «чернилах» 0..1 по каналам) и рамка залитой части. */
   /** «Плашки»: значок — маленький квадрат со светлой цветной заливкой и цветным рисунком внутри (кружок, квадратик); на плане в 2–3 раза мельче легенды,
    *  стоят столбиком (рамка на N постов). Находим квадраты цвета заливки, рисунок внутри сравниваем с образцами (цвет, доля, в центре или кольцом). */
+  /** ЭУИ «модулями в рамках», а в легенде — УГО по ГОСТ (полукруг, кружок с чёрточками), модулей там нет (Краснодар, «Адмирал», АИ-17).
+   *  На плане: белые модули с рисунком розетки, цветные модули выключателей (две половины разного цвета — две клавиши), над модулем — тот же УГО.
+   *  Вид: белый — розетка (надпись «ИНТ» над ним — интернет), цветной — выключатель, клавиши по половинам, чёрный кружок УГО над ним — переключатель (проходной). */
+  S.findPlainModules = (rgb, W, H, ink, samples, region, exclude, items) => {
+    const R = region || { x0: 0, y0: 0, x1: W, y1: H }, X0 = Math.max(1, Math.round(R.x0)), Y0 = Math.max(1, Math.round(R.y0)), X1 = Math.min(W - 1, Math.round(R.x1)), Y1 = Math.min(H - 1, Math.round(R.y1));
+    const inEx = (x, y) => (exclude || []).some(e => x > e.x0 && x < e.x1 && y > e.y0 && y < e.y1);
+    const g = ink.g, dk = i => g[i] > 0.42;
+    const sat = i => { const k = i * 4, a = rgb[k], b = rgb[k + 1], c = rgb[k + 2], mx = Math.max(a, b, c), mn = Math.min(a, b, c); return mx - mn > 60 && mx > 60; };
+    const grey = i => { const k = i * 4, a = rgb[k], b = rgb[k + 1], c = rgb[k + 2], mx = Math.max(a, b, c), mn = Math.min(a, b, c); return mx - mn < 25 && mx > 140 && mx < 228; };
+    // связные области по маске (4-связность), только в рамке поиска
+    const comps = (mask, maxA) => { const lab = new Int32Array(W * H), out = [], st = new Int32Array(W * H); let id = 0;
+      for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) { const i0 = y * W + x; if (lab[i0] || !mask(i0)) continue; id++; let sp = 0, a = 0, x0 = x, x1 = x, y0 = y, y1 = y, big = false; st[sp++] = i0; lab[i0] = id;
+        while (sp) { const i = st[--sp], yy = (i / W) | 0, xx = i - yy * W; a++; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; if (a > maxA) big = true;
+          for (const j of [i - 1, i + 1, i - W, i + W]) { const jy = (j / W) | 0, jx = j - jy * W; if (jx < X0 || jx >= X1 || jy < Y0 || jy >= Y1 || lab[j] || !mask(j)) continue; lab[j] = id; st[sp++] = j; } }
+        if (!big) out.push({ x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1, a }); }
+      return out; };
+    // 1) белые модули: светлый квадрат, со всех сторон тёмная рамка
+    const sideDark = c => { let n = 0, d = 0; for (let x = c.x0; x <= c.x1; x++) for (const y of [c.y0 - 1, c.y1 + 1]) { n++; d += dk(y * W + x) || dk((y + (y < c.y0 ? -1 : 1)) * W + x); }
+      for (let y = c.y0; y <= c.y1; y++) for (const x of [c.x0 - 1, c.x1 + 1]) { n++; d += dk(y * W + x) || dk(y * W + x + (x < c.x0 ? -1 : 1)); } return d / n; };
+    const lc = comps(i => !dk(i) && !sat(i) && !grey(i), 2500);
+    const light = lc.filter(c => c.w >= 12 && c.w <= 40 && Math.abs(c.w - c.h) <= 3 && c.a > c.w * c.h * 0.45 && !inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) && sideDark(c) > 0.88);
+    if (light.length < 8) return { found: [], handled: [] };
+    const sz = light.map(c => c.w).sort((a, b) => a - b), s = sz[sz.length >> 1];
+    const white = light.filter(c => Math.abs(c.w - s) <= Math.max(3, s * 0.18));
+    // внутри белого модуля — рисунок (кольцо розетки, гнёзда RJ45); пустые квадраты — не модули (клетки таблиц, окна)
+    const inkIn = c => { let n = 0, d = 0; for (let y = c.y0 + 2; y < c.y1 - 1; y++) for (let x = c.x0 + 2; x < c.x1 - 1; x++) { n++; d += dk(y * W + x); } return n ? d / n : 0; };
+    const wm = white.filter(c => inkIn(c) > 0.06);
+    // терморегулятор: квадрат модуля, перечёркнутый диагональю (две светлые половинки-треугольника с общей рамкой)
+    const tri = lc.filter(c => Math.abs(c.w - s) <= Math.max(3, s * 0.2) && Math.abs(c.h - s) <= Math.max(3, s * 0.2) && c.a > c.w * c.h * 0.25 && c.a < c.w * c.h * 0.6 && !inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2));
+    const th = []; tri.forEach(a => { if (th.some(t => Math.abs(t.x0 - a.x0) <= 3 && Math.abs(t.y0 - a.y0) <= 3)) return; if (tri.some(b => b !== a && Math.abs(b.x0 - a.x0) <= 3 && Math.abs(b.y0 - a.y0) <= 3 && Math.abs(b.x1 - a.x1) <= 3)) th.push(a); });
+    // 2) цветные модули: заливка размером с модуль или половина (две клавиши)
+    const cs = comps(sat, s * s * 3).filter(c => Math.abs(c.h - s) <= Math.max(4, s * 0.25) && c.a > c.w * c.h * 0.75 && !inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2));
+    const full = cs.filter(c => Math.abs(c.w - c.h) <= Math.max(4, s * 0.25)), half = cs.filter(c => Math.abs(c.w - c.h / 2) <= Math.max(3, s * 0.18));
+    const gs = comps(grey, s * s * 3).filter(c => Math.abs(c.h - s) <= Math.max(4, s * 0.25) && Math.abs(c.w - c.h) <= Math.max(4, s * 0.25) && c.a > c.w * c.h * 0.8 && !inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2)
+      && sideDark({ x0: c.x0 - 1, x1: c.x1 + 1, y0: c.y0 - 1, y1: c.y1 + 1 }) > 0.5 && !(items || []).some(t => t.x + t.w > c.x0 && t.x < c.x1 && t.y + t.h > c.y0 && t.y < c.y1));   // серый модуль (не «М» вентиляции)
+    const used = new Set(), sw = [];
+    half.sort((a, b) => a.x0 - b.x0).forEach(a => { if (used.has(a)) return; const b = half.find(b => b !== a && !used.has(b) && Math.abs(b.y0 - a.y0) <= 2 && b.x0 - a.x1 >= 0 && b.x0 - a.x1 <= 4);
+      if (b) { used.add(a); used.add(b); sw.push({ x0: a.x0, y0: Math.min(a.y0, b.y0), x1: b.x1, y1: Math.max(a.y1, b.y1), keys: 2 }); } });
+    full.forEach(c => sw.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, keys: 1 })); gs.forEach(c => sw.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, keys: 1, grey: 1 }));
+    // серый модуль — только рядом с другим модулем той же рамки (серая штриховка стен — не модуль)
+    const nb = (c, L) => L.some(o => o !== c && Math.abs(o.y0 - c.y0) <= 3 && (Math.abs(o.x0 - c.x1) <= s * 0.6 || Math.abs(c.x0 - o.x1) <= s * 0.6));
+    for (let i = sw.length - 1; i >= 0; i--) if (sw[i].grey && !nb(sw[i], sw.concat(wm))) sw.splice(i, 1);
+    const blk = i => { const k = i * 4; return Math.max(rgb[k], rgb[k + 1], rgb[k + 2]) < 110; };   // кружок УГО — чёрный, не заливка соседнего цветного модуля
+    // 3) УГО над выключателем: залитый кружок — переключатель
+    const passOf = m => { const r = { x0: Math.round(m.x0 - s * 0.2), x1: Math.round(m.x1 + s * 0.2), y0: Math.round(m.y0 - s * 2.4), y1: Math.round(m.y0 - s * 0.35) };
+      let best = 0; for (let y = r.y0; y < r.y1; y++) for (let x = r.x0; x < r.x1; x++) { // ищем плотный диск диаметром ~0,25–0,5 модуля
+        const d = Math.max(3, Math.round(s * 0.3)); if (!blk(y * W + x)) continue; let f = 0, n = 0; for (let j = 0; j < d; j++) for (let i = 0; i < d; i++) { const dx = i - d / 2 + 0.5, dy = j - d / 2 + 0.5; if (dx * dx + dy * dy > d * d / 4) continue; n++; f += blk((y + j) * W + x + i - (d >> 1)); }
+        if (n && f / n > best) best = f / n; } return best > 0.85; };
+    const txt = (items || []).filter(t => /^(инт|int)$/i.test(String(t.s).trim()));
+    const isNet = c => txt.some(t => t.x < c.x1 + s * 0.3 && t.x + t.w > c.x0 - s * 0.3 && t.y + t.h < c.y0 + s * 0.3 && t.y + t.h > c.y0 - s * 2.2);   // текстовые рамки: y — верх
+    const pick = re => samples.findIndex(q => q && q.on !== false && re.test(String(q.vid || '') + ' ' + String(q.label || '')));
+    const iSock = pick(/^sock\b|розетк[а-я]*\s+(электр|220|силов)|^розетка\s*$/i), iNet = pick(/rj45|hdmi|интернет|компьютер|\bint\b/i),
+      iSw1 = pick(/^sw1\b/), iSw2 = pick(/^sw2\b/), iP1 = pick(/^pass1\b/), iP2 = pick(/^pass2\b/), iTh = pick(/^thermo\b|терморег|термостат/i);
+    const found = [], cnt = {};
+    const add = (c, ti, extra) => { if (ti < 0) return; cnt[ti] = (cnt[ti] || 0) + 1; found.push(Object.assign({ x: c.x0 - 2, y: c.y0 - 2, w: c.x1 - c.x0 + 5, h: c.y1 - c.y0 + 5, ti, c: 0.7, margin: 0.3, mod: true, plain: 1 }, extra || {})); };
+    wm.forEach(c => add(c, isNet(c) && iNet >= 0 ? iNet : iSock)); th.forEach(c => add(c, iTh));
+    sw.forEach(m => { const p = passOf(m); const ti = m.keys === 2 ? (p ? (iP2 >= 0 ? iP2 : iSw2) : (iSw2 >= 0 ? iSw2 : iP2)) : (p ? (iP1 >= 0 ? iP1 : iSw1) : (iSw1 >= 0 ? iSw1 : iP1)); add(m, ti); });
+    S._dbgPM = { s, white: white.length, wm: wm.length, sw: sw.length, half: half.length, full: full.length, grey: gs.length, th: th.length, cnt };
+    if (found.length < 10 || Object.keys(cnt).length < 2) return { found: [], handled: [] };
+    const handled = [...new Set(found.map(d => d.ti).concat([iSock, iNet, iSw1, iSw2, iP1, iP2, th.length ? iTh : -1].filter(i => i >= 0)))];   // позиции выключателей и розеток — только так (поиск по УГО легенды даёт ложные)
+    return { found, handled, size: s };
+  };
+  /** Белые модули выключателей в своей рамке (Дубининская: В-1 — пустой белый квадрат с жирным контуром, В-2 — с перегородкой посередине).
+   *  Цветные модули ищет findModules по заливке, белые так не найти; признак — двойной контур: жирный квадрат модуля и тонкая рамка вокруг с зазором. */
+  S.findWhiteModules = (ink, rgb, W, H, s, samples, region, exclude) => {
+    const R = region || { x0: 0, y0: 0, x1: W, y1: H }, X0 = Math.max(2, Math.round(R.x0)), Y0 = Math.max(2, Math.round(R.y0)), X1 = Math.min(W - 2, Math.round(R.x1)), Y1 = Math.min(H - 2, Math.round(R.y1));
+    const g = ink.g, dk = i => g[i] > 0.42, wt = i => { const k = i * 4; return g[i] < 0.15 && Math.min(rgb[k], rgb[k + 1], rgb[k + 2]) > 200; };
+    const inEx = (x, y) => (exclude || []).some(e => x > e.x0 && x < e.x1 && y > e.y0 && y < e.y1);
+    const lab = new Int32Array(W * H), stk = new Int32Array(W * H), cs = []; let id = 0, maxA = s * s * 1.3;
+    for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) { const i0 = y * W + x; if (lab[i0] || !wt(i0)) continue; id++; let sp = 0, a = 0, x0 = x, x1 = x, y0 = y, y1 = y, big = false; stk[sp++] = i0; lab[i0] = id;
+      while (sp) { const i = stk[--sp], yy = (i / W) | 0, xx = i - yy * W; a++; if (a > maxA) big = true; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+        for (const j of [i - 1, i + 1, i - W, i + W]) { const jy = (j / W) | 0, jx = j - jy * W; if (jx < X0 || jx >= X1 || jy < Y0 || jy >= Y1 || lab[j] || !wt(j)) continue; lab[j] = id; stk[sp++] = j; } }
+      if (!big) cs.push({ x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1, a }); }
+    // двойной контур со стороны: тёмное → светлое → тёмное в пределах 0,4 модуля
+    const dbl = (c) => { let ok = 0; const L = Math.round(s * 0.4);
+      const run = (x, y, dx, dy) => { let st = 0; for (let k = 1; k <= L; k++) { const i = (y + dy * k) * W + x + dx * k; const d = dk(i); if (st === 0 && d) st = 1; else if (st === 1 && !d) st = 2; else if (st === 2 && d) return true; } return false; };
+      const cx = (c.x0 + c.x1) >> 1, cy = (c.y0 + c.y1) >> 1, q = Math.round(c.w * 0.25);
+      for (const [x, y, dx, dy] of [[c.x0, cy, -1, 0], [c.x1, cy, 1, 0], [cx, c.y0, 0, -1], [cx, c.y1, 0, 1]]) ok += (run(x, y, dx, dy) || run(x + (dy ? q : 0), y + (dx ? q : 0), dx, dy)) ? 1 : 0;
+      return ok; };
+    const lo = s * 0.6, hi = s * 1.1, sq = cs.filter(c => c.w >= lo && c.w <= hi && Math.abs(c.w - c.h) <= Math.max(3, s * 0.1) && c.a > c.w * c.h * 0.85);
+    const hf = cs.filter(c => c.h >= lo && c.h <= hi && Math.abs(c.w - c.h / 2) <= Math.max(3, s * 0.1) && c.a > c.w * c.h * 0.85);
+    const pick = re => samples.findIndex(q => q && q.on !== false && re.test(String(q.vid || '') + ' ' + String(q.label || '')));
+    const i1 = samples.findIndex(q => q && q.on !== false && /^sw1\b/.test(String(q.vid || '')) && !/мастер/i.test(q.label || '')), i2 = pick(/^sw2\b/);
+    const found = [];
+    if (i1 >= 0) sq.forEach(c => { if (inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) || dbl(c) < 3) return; found.push({ x: c.x0 - 3, y: c.y0 - 3, w: c.w + 6, h: c.h + 6, ti: i1, c: 0.6, margin: 0.2, mod: true, sm: 1 }); });
+    if (i2 >= 0) { const used = new Set(); hf.sort((a, b) => a.x0 - b.x0).forEach(a => { if (used.has(a)) return; const b = hf.find(b => b !== a && !used.has(b) && Math.abs(b.y0 - a.y0) <= 2 && b.x0 - a.x1 >= 1 && b.x0 - a.x1 <= 5);
+      if (!b) return; used.add(a); used.add(b); const c = { x0: a.x0, y0: Math.min(a.y0, b.y0), x1: b.x1, y1: Math.max(a.y1, b.y1) }; c.w = c.x1 - c.x0 + 1; c.h = c.y1 - c.y0 + 1;
+      if (Math.abs(c.w - c.h) > Math.max(4, s * 0.15) || inEx((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) || dbl(c) < 3) return; found.push({ x: c.x0 - 3, y: c.y0 - 3, w: c.w + 6, h: c.h + 6, ti: i2, c: 0.6, margin: 0.2, mod: true, sm: 1 }); }); }
+    S._dbgWM = { s, sq: sq.length, hf: hf.length, n: found.length };
+    return { found };
+  };
   S.findBadges = (rgb, W, H, samples, region, exclude, classify) => {
     const px = (x, y) => { const k = (y * W + x) * 4; return [rgb[k], rgb[k + 1], rgb[k + 2]]; };
     const featOf = (x0, y0, w, h, fill) => {
@@ -810,6 +905,7 @@
     // модульная схема подтверждается, только если большинство квадратов на плане узнано (иначе это другой вид легенды — работает обычный поиск)
     if (loose && found.length < 8) return { found: [], handled: [] };
     if (!force && !(loose && found.length >= 8) && found.length < Math.max(5, (cand.length - nWhite) * 0.6)) return { found: [], handled: [], n: cand.length, got: found.length };
+    if (loose) found.forEach(d => { d.loose = 1; });   // мелкие цветные модули (по заливке) — рядом могут быть белые В-1/В-2 (findWhiteModules)
     return { found, handled: ok.map(t => t.i), size: Sz, tplSize: smin, n: cand.length, got: found.length };
   }
   /** Главный цвет значка (насыщенный), если есть. */

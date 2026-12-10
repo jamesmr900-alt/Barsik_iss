@@ -581,10 +581,21 @@
           SYM.scales = [k * 0.95, k, k * 1.08]; let f2 = [];
           try { f2 = await SYM.find(st.ink, hs.map(o => ({ g: o.g || o.s.g, w: o.w || o.s.w, h: o.h || o.s.h })), 0.6, st.region, p => prog(`Дополняю модули… ${Math.round(p * 100)}%`)); } catch (e) { } finally { SYM.scales = keep; }
           let add = 0; f2.forEach(d => { d.ti = hs[d.ti].i; d.grp = 'modncc'; if (!white(d) && !modF.some(o => near(o, d)) && !(st.exclude || []).some(e => d.x + d.w / 2 > e.x0 && d.x + d.w / 2 < e.x1 && d.y + d.h / 2 > e.y0 && d.y + d.h / 2 < e.y1)) { modF.push(d); add++; } }); st._modNcc = add; } } }
+    // белые модули выключателей (В-1, В-2) рядом с цветными: по двойному контуру (по заливке их не найти)
+    if (st.mode === 'eui' && modF.filter(d => d.loose).length >= 8 && !append && !SYM.cfg.noWhiteMod) {   // только при мелких модулях с заливкой (Grand View, Зорге — модули своим проходом, там белые квадраты — не выключатели)
+      const all = st.samples.map((q, i) => ({ s: q, i })).filter(o => o.s.on && o.s.kind === 'eui' && !o.s.vec);
+      const ws = modF.map(d => d.w - 3).sort((a, b) => a - b), sz = ws[ws.length >> 1];
+      if (sz > 8) { const wf = SYM.findWhiteModules(st.ink, st.rgb, st.cv.width, st.cv.height, sz, all.map(o => o.s), st.region, st.exclude);
+        wf.found.forEach(d => { d.ti = all[d.ti].i; d.grp = 'white'; if (!modF.some(o => near(o, d))) modF.push(d); }); } }
     // ЭУИ «плашками»: маленькие квадраты со светлой цветной заливкой и рисунком внутри (на плане мельче легенды, столбиком)
     if (st.mode === 'eui' && !modF.length) { const eA = act.filter(o => { const q = st.samples[o.i]; return q && q.kind === 'eui'; });
       if (eA.length >= 2) { const bf = SYM.findBadges(st.rgb, st.cv.width, st.cv.height, eA.map(o => o.s), st.region, st.exclude);
         if (bf.handled.length) { const h = new Set(bf.handled.map(k => eA[k])); modF = bf.found.map(d => Object.assign(d, { ti: eA[d.ti].i, grp: 'badge' })); act = act.filter(o => !h.has(o)); } } }
+    // ЭУИ: модули в рамках на плане, а в легенде — только УГО (модулей нет): белые — розетки, цветные — выключатели (Краснодар, АИ-17)
+    if (st.mode === 'eui' && !modF.length && !append && !SYM.cfg.noPlainMod) { const eA = act.filter(o => { const q = st.samples[o.i]; return q && q.kind === 'eui'; });
+      const all = st.samples.map((q, i) => ({ s: q, i })).filter(o => o.s.on && o.s.kind === 'eui' && !o.s.vec);   // и образцы-надписи («int»): вид модуля берётся по ним
+      if (eA.length >= 2 && eA.every(o => !SYM.moduleOf(st.ink, o.s.bb))) { const pf = SYM.findPlainModules(st.rgb, st.cv.width, st.cv.height, st.ink, all.map(o => o.s), st.region, st.exclude, textBoxes());
+        if (pf.handled.length) { const h = new Set(pf.handled.map(k => all[k].i)); modF = pf.found.map(d => Object.assign(d, { ti: all[d.ti].i, grp: 'plain' })); act = act.filter(o => !h.has(o.i)); } } }
     if (!act.length) { const found0 = dropLearned(dropText(modF)); if (!append) { st.dets = st.dets.filter(d => d.mark).concat(found0); st.rejected = []; } else { const f = found0.filter(d => !st.dets.some(o => near(o, d))); f.forEach(d => { d.added = true; }); st.dets.push(...f); } assignRooms(); return found0.length; }
     let byC = SYM.findByColor(st.rgb, st.cv.width, st.cv.height, st.ink, act.map(o => o.s), st.region);
     const k = SYM.cfg.forceK || (byC.size && byC.tplSize ? (byC.size + 2) / (byC.tplSize + 2) : 1);
