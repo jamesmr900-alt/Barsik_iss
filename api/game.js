@@ -10,7 +10,7 @@
 //   одинаковый для всех (t:set:<день> — список, первым присылает клиент). Сразу — только 1 / 3 / 0, бонус +2 — в конце дня всем
 //   одинаково (ленивое подведение итогов при первом запросе следующего дня). Ключи t:*: t:ans:<день>:<обр> (ник → выбор),
 //   t:usr:<день>:<ник> (обр → выбор | ~skip), t:skip:<день>, t:lb, t:lb:<день>, t:cnt, t:cnt:<день>, t:bon:<день>, t:fin:<день>,
-//   t:log:<день> (все ответы — для выгрузки в Excel), t:days. «Вне турнира» — прежние g:lb (сюда же — тренировка в выходные).
+//   t:log:<день> (все ответы — для выгрузки в Excel; {undo:1} — отмена предыдущего действия игрока), t:undo:<день> (ник → число отмен), t:fix:<id>, t:days. «Вне турнира» — прежние g:lb (сюда же — тренировка в выходные).
 const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'content-type': 'application/json' };
@@ -50,6 +50,38 @@ async function finalize() {
     if (cmds.length) await pipe(cmds);
   }
 }
+// «Вернуться к предыдущему»: отменить последнее действие игрока за день (ответ, пропуск, замену фото).
+// Ищем по t:log:<день> с конца; запись {undo:1} гасит предыдущее действие того же игрока. Баллы откатываются, образец снова не пройден.
+const N_UNDO = 3, UNDO_MS = 120e3;   // до 3 отмен в день, только последнее действие и не позже 2 минут
+async function lastAct(d, me, ref) {
+  const [raw] = await pipe([['LRANGE', 't:log:' + d, 0, -1]]); let pend = 0;
+  for (let i = (raw || []).length - 1; i >= 0; i--) {
+    let e; try { e = JSON.parse(raw[i]); } catch (x) { continue; } if (e.nick !== me) continue;
+    if (e.undo) { pend++; continue; } if (pend) { pend--; continue; }
+    if (!ref || e.ref === ref) return e;
+  }
+  return null;
+}
+async function undoAct(d, me, e, why) {
+  const cmds = [['HDEL', `t:usr:${d}:${me}`, e.ref], ['RPUSH', 't:log:' + d, JSON.stringify({ nick: me, ref: e.ref, undo: 1, why: why || '', t: Date.now() })]];
+  if (e.skip) cmds.push(['HINCRBY', 't:skip:' + d, me, -1]);
+  else if (e.photo) cmds.push(['HINCRBY', 't:photo:' + d, me, -1]);
+  else {
+    cmds.push(['HDEL', `t:ans:${d}:${e.ref}`, me], ['ZINCRBY', 't:lb', -(+e.pts || 0), me], ['ZINCRBY', 't:lb:' + d, -(+e.pts || 0), me], ['HINCRBY', 't:cnt', me, -1], ['HINCRBY', 't:cnt:' + d, me, -1]);
+    const [g] = await pipe([['HGET', 'g:usr:' + me, e.ref]]);
+    if (g === e.choice) cmds.push(['HDEL', 'g:usr:' + me, e.ref], ['HDEL', 'g:ans:' + e.ref, me]);     // Match: только если записано этим ответом турнира
+  }
+  await pipe(cmds);
+  return { ref: e.ref, kind: e.skip ? 'skip' : e.photo ? 'photo' : 'answer', points: e.skip || e.photo ? 0 : -(+e.pts || 0) };
+}
+// разовые исправления по просьбе организатора (выполняются один раз, замок t:fix:<id>)
+const FIXES = [{ id: '2026-12-10:kukuruznik', d: '2026-12-10', nick: 'кукурузник', ref: 'ext:odeonlightrussia-35329af7', why: 'ошибочный клик, откат по просьбе организатора' }];
+async function fixes() {
+  for (const f of FIXES) {
+    const [lock] = await pipe([['SET', 't:fix:' + f.id, Date.now(), 'NX']]); if (!lock) continue;
+    const e = await lastAct(f.d, f.nick, f.ref); if (e && !e.undo) await undoAct(f.d, f.nick, e, f.why);
+  }
+}
 const key = s => String(s || '').trim().toLowerCase().slice(0, 24);
 const pairs = a => { const o = {}; for (let i = 0; a && i < a.length; i += 2) o[a[i]] = a[i + 1]; return o; };
 const NICK = /^[A-Za-zА-Яа-яЁё0-9_.\- ]{2,24}$/, NAME = /^[A-Za-zА-Яа-яЁё\-' ]{2,40}$/;
@@ -80,14 +112,15 @@ export async function GET(req) {
   if (!URL_ || !TOKEN) return J({ storage: false });
   const q = new URL(req.url).searchParams, me = key(q.get('nick'));
   try {
-    await finalize();
+    await finalize(); await fixes();
     if (q.get('op') === 'day') {     // состояние турнира для игрока: набор дня, что уже пройдено, пропуски, бонус за прошлый турнирный день
       const T = tour(), d = T.day;
       const [setRaw, mineRaw, skips, days, swaps] = await pipe([['GET', 't:set:' + d], ['HGETALL', `t:usr:${d}:${me || '~'}`], ['HGET', 't:skip:' + d, me || '~'], ['SMEMBERS', 't:days'], ['HGET', 't:photo:' + d, me || '~']]);
       const last = (days || []).filter(x => x < d).sort().pop(); let lastBon = null;
       if (last && me) { const [b, pts] = await pipe([['HGET', 't:bon:' + last, me], ['ZSCORE', 't:lb:' + last, me]]); lastBon = { day: last, bonus: +b || 0, points: pts == null ? null : +pts }; }
       const M = pairs(mineRaw);
-      return J({ tour: T, set: setRaw ? JSON.parse(setRaw) : null, done: Object.keys(M), answered: Object.values(M).filter(v => !SERVICE(v)).length, skips: +skips || 0, swaps: +swaps || 0, nDay: N_DAY, nSkip: N_SKIP, nPhoto: N_PHOTO, last: lastBon });
+      const undos = me ? +((await pipe([['HGET', 't:undo:' + d, me]]))[0]) || 0 : 0;
+      return J({ tour: T, undos, nUndo: N_UNDO, set: setRaw ? JSON.parse(setRaw) : null, done: Object.keys(M), answered: Object.values(M).filter(v => !SERVICE(v)).length, skips: +skips || 0, swaps: +swaps || 0, nDay: N_DAY, nSkip: N_SKIP, nPhoto: N_PHOTO, last: lastBon });
     }
     if (q.get('op') === 'done') {    // какие из образцов (набор дня) человек уже оценил — прогресс не теряется при смене устройства / очистке браузера
       const refs = String(q.get('refs') || '').split(',').filter(Boolean).slice(0, 40);
@@ -118,13 +151,26 @@ export async function POST(req) {
   if (!URL_ || !TOKEN) return J({ ok: false, storage: false }, 501);
   let b; try { b = await req.json(); } catch (e) { return J({ ok: false }, 400); }
   try {
-    await finalize();
+    await finalize(); await fixes();
     if (b.op === 'set') {      // набор дня: первый присланный список становится общим для всех
       const T = tour(); if (!T.active) return J({ ok: false, tour: T });
       const L = (Array.isArray(b.set) ? b.set : []).map(x => String(x).slice(0, 80)).slice(0, N_DAY + N_SKIP + N_PHOTO);
       if (L.length < 10) return J({ ok: false }, 400);
       await pipe([['SET', 't:set:' + T.day, JSON.stringify(L), 'NX'], ['SADD', 't:days', T.day]]);
       const [raw] = await pipe([['GET', 't:set:' + T.day]]); return J({ ok: true, set: JSON.parse(raw) });
+    }
+    if (b.op === 'tundo') {     // «Вернуться к предыдущему»
+      const T = tour(), d = T.day, me = key(b.nick);
+      if (!T.active) return J({ ok: false, error: 'Турнир сейчас не идёт' }, 409);
+      const [prof, used] = await pipe([['HGET', 'g:nick', me], ['HGET', 't:undo:' + d, me]]);
+      if (!prof) return J({ ok: false, error: 'Сначала представьтесь' }, 403);
+      if ((+used || 0) >= N_UNDO) return J({ ok: false, error: 'Возвраты на сегодня закончились' }, 409);
+      const e = await lastAct(d, me);
+      if (!e) return J({ ok: false, error: 'Нечего возвращать' }, 409);
+      if (Date.now() - (+e.t || 0) > UNDO_MS) return J({ ok: false, error: 'Вернуться можно только к последнему образцу и в течение 2 минут' }, 409);
+      const r = await undoAct(d, me, e, 'кнопка');
+      const [u] = await pipe([['HINCRBY', 't:undo:' + d, me, 1]]);
+      return J(Object.assign({ ok: true, undos: +u }, r));
     }
     if (b.op === 'tans' || b.op === 'tskip' || b.op === 'tswap') {      // ответ / пропуск / замена образца без фото
       const T = tour(), d = T.day, me = key(b.nick), ref = String(b.ref || '').slice(0, 80);

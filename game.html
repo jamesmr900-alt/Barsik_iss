@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Maytoni · Найди похожий</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23111%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22%23b08d57%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/app.css?v=202612091522">
+<link rel="stylesheet" href="css/app.css?v=202612100958">
 <style>
 /* Игра «Найди похожий»: пользователи без ИИ пополняют общую память аналогов Барсика.
    Образец — светильник каталога, 4 варианта другой серии того же типа; выбор пишется в ту же базу, что и выбор в чате Барсика. */
@@ -93,9 +93,9 @@
     <div id="lookOut" class="mute" style="margin-top:8px">Здесь видно, какие артикулы выбирали как похожие на заданный — без ИИ, по ответам пользователей.</div>
   </section>
 </main>
-<script src="js/config.js?v=202612091522"></script>
-<script src="js/engine.js?v=202612091522"></script>
-<script src="js/analogs.js?v=202612091522"></script>
+<script src="js/config.js?v=202612100958"></script>
+<script src="js/engine.js?v=202612100958"></script>
+<script src="js/analogs.js?v=202612100958"></script>
 <script>
 {
   const $ = s => document.querySelector(s);
@@ -206,8 +206,23 @@
     if (MODE === 'train' && !round.trainOk) MODE = 'done';
   }
   const tourLeft = () => TOUR && TOUR.answered < TOUR.nDay ? SET.filter(r => !TOUR.done.includes('ext:' + r.id)).length : 0;
+  let lastDone = null, forceRef = null;   // последнее действие в турнире — для «Вернуться к предыдущему»
+  const canUndo = () => lastDone && TOUR && TOUR.tour && TOUR.tour.active && Date.now() - lastDone.t < 115e3 && (TOUR.undos || 0) < (TOUR.nUndo || 3);
+  const undoBtn = () => canUndo() ? `<button class="gm-btn gm-gh" id="undo" title="Последний ответ, пропуск или замена отменятся, баллы за него снимутся. До ${TOUR.nUndo || 3} раз в день, в течение 2 минут">↶ Вернуться к предыдущему <span class="mute" style="font-size:12px">(осталось ${(TOUR.nUndo || 3) - (TOUR.undos || 0)})</span></button>` : '';
+  async function undo() {
+    if (lock || !canUndo()) return; lock = true;
+    let r; try { r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'tundo', nick: USER.nick }) })).json(); } catch (e) { r = null; }
+    lock = false;
+    if (!r || !r.ok) { toast('·', (r && r.error) || 'Не получилось'); lastDone = null; round(); return; }
+    TOUR.done = TOUR.done.filter(x => x !== r.ref); TOUR.undos = r.undos;
+    if (r.kind === 'answer') TOUR.answered = Math.max(0, TOUR.answered - 1); else if (r.kind === 'skip') TOUR.skips = Math.max(0, TOUR.skips - 1); else TOUR.swaps = Math.max(0, TOUR.swaps - 1);
+    lastDone = null; forceRef = r.ref; if (MODE === 'done') MODE = 'tour';
+    toast(r.points ? `<b>${r.points}</b>` : '↶', 'Вернулись к образцу — ответьте заново');
+    loadBoard(); round();
+  }
   async function tourRound() {
-    const kinds = CATS[cat][1], rest = SET.filter(r => !TOUR.done.includes('ext:' + r.id));   // запасные стоят в конце списка — придут после основных
+    const kinds = CATS[cat][1], rest = SET.filter(r => !TOUR.done.includes('ext:' + r.id));
+    if (forceRef) { const f = rest.find(r => 'ext:' + r.id === forceRef); forceRef = null; if (f) return await fixedRound(f); }   // запасные стоят в конце списка — придут после основных
     const L = rest.filter(r => !kinds || kinds.includes(r.kind) || (kinds.includes('потолочный') && r.kind === 'накладной'));
     if (!L.length) return null;
     return await fixedRound(L[0]);
@@ -221,10 +236,11 @@
   }
   const img = a => `<div class="gm-im" data-ph="${esc(a)}"><i>фото…</i></div>`;
   async function fill(root) { await Promise.all([...root.querySelectorAll('[data-ph]')].map(async el => { const u = await ANALOGS.photo(el.dataset.ph); el.innerHTML = u ? `<img alt="" src="${esc(u)}">` : '<i>нет фото</i>'; })); }
+  document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#undo') && !$('#none')) undo(); });
   async function round() {
     if (TOUR && TOUR.tour && TOUR.tour.day !== today()) { await loadDay(); cats(); loadBoard(); }   // наступил новый день — новый набор
     lock = false; cur = await pickRound(); meBar(); tourBar(); if (MODE === 'tour') cats();
-    if (!cur && MODE === 'done') { const fri = TOUR.tour.friday; $('#play').innerHTML = `<div class="gm-tour" style="font-size:16px"><b>Набор дня пройден${fri ? '. Турнир продолжится в понедельник' : ', возвращайтесь завтра'}.</b><br>Бонусы +2 за совпадение с большинством начислятся после полуночи. А пока можно потренироваться — без баллов, ответы всё равно учат Барсика.</div><button class="gm-btn" id="train">Потренироваться</button>`; $('#train').onclick = () => { round.trainOk = true; MODE = 'train'; cats(); round(); }; return; }
+    if (!cur && MODE === 'done') { const fri = TOUR.tour.friday; $('#play').innerHTML = `${undoBtn() ? `<div class="gm-act" style="margin-bottom:8px">${undoBtn()}</div>` : ''}<div class="gm-tour" style="font-size:16px"><b>Набор дня пройден${fri ? '. Турнир продолжится в понедельник' : ', возвращайтесь завтра'}.</b><br>Бонусы +2 за совпадение с большинством начислятся после полуночи. А пока можно потренироваться — без баллов, ответы всё равно учат Барсика.</div><button class="gm-btn" id="train">Потренироваться</button>`; $('#train').onclick = () => { round.trainOk = true; MODE = 'train'; cats(); round(); }; return; }
     if (!cur && MODE === 'tour') { $('#play').innerHTML = '<div class="gm-tour" style="font-size:16px">Образцы этой категории закончились в наборе дня, выберите другую категорию или нажмите «Общее».</div>'; return; }
     if (!cur) { $('#play').innerHTML = (ANALOGS.BUNDLE && CATS[cat][1] && CATS[cat][1].includes('уличный') ? '<p>Уличные образцы других производителей пока есть только на сайте barsikiss.vercel.app (фото чужих сайтов в артефакт не грузятся). Выберите другую категорию.</p>' : '<p>В этой категории пока нет образцов других производителей с фото — выберите другую.</p>'); return; }
     const r = cur.ref, E = cur.ext;
@@ -234,10 +250,11 @@
       : `<div class="gm-ref"><h2>${esc(r.a)}</h2><div class="mute">${esc((r.n || '').slice(0, 110))}</div>${img(r.a)}</div>`;
     $('#play').innerHTML = `<div class="gm-play">${refBox}
       <div><div class="gm-grid">${cur.items.map((x, i) => `<div class="gm-c" data-i="${i}">${img(x.a)}<b><span class="gm-k">${i + 1}</span> ${esc(x.a)}</b><span class="n">${esc(x.n || '')}</span></div>`).join('')}</div>
-      <div class="gm-act"><button class="gm-btn gm-gh" id="none"><span class="gm-k">0</span> Ни один не похож</button>${cur.daily && TOUR && TOUR.skips >= TOUR.nSkip ? '' : `<button class="gm-btn gm-gh" id="skip">Пропустить${cur.daily && TOUR ? ` <span class="mute" style="font-size:12px">(осталось ${TOUR.nSkip - TOUR.skips})</span>` : ''}</button>`}</div>
+      <div class="gm-act">${cur.daily ? undoBtn() : ''}<button class="gm-btn gm-gh" id="none"><span class="gm-k">0</span> Ни один не похож</button>${cur.daily && TOUR && TOUR.skips >= TOUR.nSkip ? '' : `<button class="gm-btn gm-gh" id="skip">Пропустить${cur.daily && TOUR ? ` <span class="mute" style="font-size:12px">(осталось ${TOUR.nSkip - TOUR.skips})</span>` : ''}</button>`}</div>
       <div class="gm-own"><b>Свой вариант</b> <span class="mute">— знаете артикул Maytoni, который похож больше? Впишите его.</span>
         <input id="own" placeholder="Артикул или название серии, например MOD538 или Boulder" autocomplete="off"><div class="gm-sug" id="sug"></div></div></div></div>`;
     $('#play').querySelectorAll('.gm-c').forEach(c => c.onclick = () => answer(+c.dataset.i));
+    if ($('#undo')) $('#undo').onclick = () => undo();
     $('#none').onclick = () => answer(-1); if ($('#skip')) $('#skip').onclick = () => skip(); if ($('#swap')) $('#swap').onclick = () => swap();
     $('#own').oninput = suggest; $('#own').onkeydown = e => { if (e.key === 'Enter') { const b = $('#sug button'); if (b) b.click(); } };
     fill($('#play'));
@@ -259,7 +276,7 @@
   async function swap() {
     if (lock || !cur || !cur.daily || !TOUR) return; lock = true;
     try { const r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'tswap', nick: USER.nick, ref: 'ext:' + cur.ext.id }) })).json();
-      if (r.ok) { TOUR.swaps = r.swaps; TOUR.done.push('ext:' + cur.ext.id); } else toast('·', r.error || 'Не получилось'); } catch (e) { }
+      if (r.ok) { TOUR.swaps = r.swaps; TOUR.done.push('ext:' + cur.ext.id); lastDone = { ref: 'ext:' + cur.ext.id, t: Date.now() }; } else toast('·', r.error || 'Не получилось'); } catch (e) { }
     lock = false; round();
   }
   async function skip() {
@@ -267,7 +284,7 @@
     if (cur.daily && TOUR) {
       if (TOUR.skips >= TOUR.nSkip) return; lock = true;
       try { const r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'tskip', nick: USER.nick, ref: 'ext:' + cur.ext.id }) })).json();
-        if (r.ok) { TOUR.skips = r.skips; TOUR.done.push('ext:' + cur.ext.id); } } catch (e) { }
+        if (r.ok) { TOUR.skips = r.skips; TOUR.done.push('ext:' + cur.ext.id); lastDone = { ref: 'ext:' + cur.ext.id, t: Date.now() }; } } catch (e) { }
       lock = false;
     }
     round();
@@ -306,7 +323,7 @@
     if (r.training) return;
     const pct = r.others ? Math.round(r.same * 100 / r.others) : null;
     if (daily) {
-      TOUR.answered = r.answered; if (!TOUR.done.includes(ref)) TOUR.done.push(ref); if (!tourLeft()) { MODE = 'done'; setTimeout(dayPopup, 1600); }
+      TOUR.answered = r.answered; if (!TOUR.done.includes(ref)) TOUR.done.push(ref); if (!r.repeat) lastDone = { ref, t: Date.now() }; if (!tourLeft()) { MODE = 'done'; setTimeout(dayPopup, 1600); }
       const line = r.repeat ? 'Этот образец вы уже оценивали' : (r.others ? `${pct}% коллег ответили так же (${r.same} из ${r.others}). ` : 'Вы ответили первым. ') + (choice === '-' ? '' : 'Бонус +2 — в конце дня, если большинство выберет так же');
       toast(r.repeat ? '·' : r.points ? `<b>+${r.points}</b>` : '0 баллов', line);
     } else {
