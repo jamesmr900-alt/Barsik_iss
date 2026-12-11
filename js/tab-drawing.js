@@ -140,7 +140,7 @@
   async function openDwg(f) {
     setMsg('Загружаю модуль чтения DWG (первый раз ~8 МБ)…');
     try { await DWG.lib(); setMsg('Читаю ' + f.name + '…'); await new Promise(r => setTimeout(r, 30));
-      const db = await DWG.open(f); st.dwg = DWG.prepare(db, f.name); st.doc = null;
+      st.dwg = await DWG.load(f, m => setMsg(`${m} (${f.name}; большой альбом — до 1–2 минут, страница при этом не зависает)`)); st.doc = null;
       const all = st.dwg.F.texts.map(t => t.s).join(' '), dl = st.dwg.F.texts.some(t => /LUMKEY/i.test(t.L));
       const kind = dl || /светильник|освещени|lum/i.test(all) && !/розет|выключ/i.test(all) ? 'light' : /розет|выключ/i.test(all) ? 'eui' : 'light';
       st.titles = [{ n: 1, t: `${f.name} — модель${dl ? ' (экспорт DIALux)' : ''}`, kind, floor: SYM.floorOf(all.slice(0, 2000)) || 0 }];

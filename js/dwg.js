@@ -6,7 +6,9 @@
   'use strict';
   const D = {};
   let modP = null;
-  const base = () => new URL('vendor/libredwg/', document.baseURI).href;
+  const IN_W = typeof document === 'undefined';   // этот же файл работает и как фоновый поток (Web Worker): тяжёлое чтение не вешает страницу
+  const SRC = !IN_W && document.currentScript ? document.currentScript.src : '';
+  const base = () => IN_W ? self.__dwgBase : new URL('vendor/libredwg/', document.baseURI).href;
   /** Загрузка библиотеки (≈8 МБ, только при первом открытии DWG). */
   D.lib = () => modP || (modP = (async () => {
     const m = await import(base() + 'dist/libredwg-web.js');
@@ -45,7 +47,7 @@
   const dec = new TextDecoder('utf-8', { fatal: true }), W1252 = new Map([...'€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ'].map((c, i) => [c, 0x80 + i]));
   D.fix = t => { t = String(t || '').replace(/\\U\+([0-9A-Fa-f]{4})/g, (s, h) => String.fromCharCode(parseInt(h, 16))); if (!/[\u0080-\u00FF]/.test(t) || /[\u0400-\u04FF]/.test(t)) return t;
     if (/[\u00D0\u00D1]/.test(t)) { try { const B = []; for (const c of t) { const o = c.charCodeAt(0), q = o < 256 ? o : W1252.get(c); if (q == null) throw 0; B.push(q); } return dec.decode(Uint8Array.from(B)); } catch (e) { } }
-    return window.SYM && SYM.fixText ? SYM.fixText(t) : t; };
+    return typeof SYM !== 'undefined' && SYM.fixText ? SYM.fixText(t) : t; };
   /** MTEXT: убрать коды форматирования. */
   D.plain = t => D.fix(t)
     .replace(/\\[Pp]/g, '\n').replace(/\\~/g, ' ')
@@ -175,6 +177,7 @@
   /** Альбом в одном поле модели (PDF → DWG, все листы рядом): листы по пустым промежуткам между ними — сначала по X, потом по Y.
    *  Название листа — из штампа (текст «План…/Спецификация…/Развертки…» ближе к правому нижнему углу), вид — по названию. */
   D.sheets = P => {
+    if (P._sheets !== undefined) return P._sheets;
     const F = P.F, all = [];
     const add = (p, o) => { let x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18; for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } all.push([x0, x1, y0, y1, o]); };
     F.lines.forEach(l => add(l.p, l)); F.fills.forEach(f => add(f.p, f)); F.texts.forEach(t => all.push([t.x, t.x + t.h * t.s.length * 0.6, t.y, t.y + t.h, t]));
@@ -330,5 +333,34 @@
     r.samples.forEach(q => { q.dets = q.dets.map(d => pxBox(P, d.bb, s)); q.bb = q.legendBb ? pxBox(P, q.legendBb, s) : q.dets[0]; });
     return r;
   };
-  window.DWG = D;
+  /** Чтение в фоновом потоке: файл → готовый чертёж {F, ext, k, name, _sheets} (связи объектов листов сохраняются при передаче).
+   *  Страница не замирает, пока библиотека разбирает большой файл (альбом 90 МБ — 1–2 мин). Не вышло — чтение по-старому. */
+  D.load = async (file, onMsg) => {
+    if (SRC && typeof Worker !== 'undefined' && !(self.SYM && SYM.cfg && SYM.cfg.noDwgWorker)) {
+      try {
+        const code = await (await fetch(SRC)).text(), url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), wk = new Worker(url);
+        const buf = await file.arrayBuffer();
+        const P = await new Promise((res, rej) => { wk.onmessage = e => { if (e.data.msg) { onMsg && onMsg(e.data.msg); return; } e.data.err ? rej(new Error(e.data.err)) : res(e.data.P); };
+          wk.onerror = e => rej(new Error(e.message || 'фоновое чтение не удалось')); wk.postMessage({ buf, name: file.name, base: base() }, [buf]); });
+        wk.terminate(); URL.revokeObjectURL(url);
+        onMsg && onMsg('Готовлю листы…'); await new Promise(r => setTimeout(r, 20));
+        for (const t of P.F.texts) t.s = D.fix(t.s);   // кириллица в старой кодировке (в фоне нет SYM.fixText)
+        return P;
+      } catch (e) { if (/не прочитан|нет объектов/.test(e.message)) throw e; console.warn('DWG: чтение в фоне не удалось, читаю на странице', e); }
+    }
+    const db = await D.open(file); const P = D.prepare(db, file.name); D.sheets(P); return P;
+  };
+  if (IN_W) {
+    self.onmessage = async e => {
+      try { self.__dwgBase = e.data.base; const buf = e.data.buf;
+        self.postMessage({ msg: 'Разбираю файл…' });
+        const db = await D.open({ name: e.data.name, arrayBuffer: async () => buf });
+        self.postMessage({ msg: 'Собираю линии и тексты…' });
+        const P = D.prepare(db, e.data.name); delete P.db;
+        self.postMessage({ msg: 'Ищу листы альбома…' }); P._sheets = D.sheets(P);
+        self.postMessage({ msg: 'Передаю чертёж на страницу…' });
+        self.postMessage({ P });
+      } catch (err) { self.postMessage({ err: err.message || String(err) }); }
+    };
+  } else window.DWG = D;
 })();
