@@ -76,7 +76,7 @@
     if (st.fileName !== f.name && !st.restoring) { st.lines = []; st.scales = {}; try { drawLines(); } catch (e) { } }
     st.fileName = f.name;
     if (/\.(dwg|dxf)$/i.test(f.name)) { await openDwg(f); return; }
-    st.dwg = null;
+    st.dwg = null; st.dwgAll = null; st.dwgSheets = null;
     setMsg('Читаю PDF…');
     try {
       st.doc = await SYM.open(f); st.titles = [];
@@ -144,7 +144,18 @@
       const all = st.dwg.F.texts.map(t => t.s).join(' '), dl = st.dwg.F.texts.some(t => /LUMKEY/i.test(t.L));
       const kind = dl || /светильник|освещени|lum/i.test(all) && !/розет|выключ/i.test(all) ? 'light' : /розет|выключ/i.test(all) ? 'eui' : 'light';
       st.titles = [{ n: 1, t: `${f.name} — модель${dl ? ' (экспорт DIALux)' : ''}`, kind, floor: SYM.floorOf(all.slice(0, 2000)) || 0 }];
-      $('#dPage').innerHTML = `<option value="1">${esc(st.titles[0].t)}</option>`; $('#dPage').value = 1; $('#dMode').value = kind;
+      st.dwgAll = st.dwg; st.dwgSheets = null;
+      // альбом в одном поле (PDF → DWG): нарезка на листы по промежуткам, названия — из штампов
+      const shs = !dl && !SYM.cfg.noDwgSheets ? DWG.sheets(st.dwg) : null;
+      if (shs && shs.length >= 3) { st.dwgSheets = shs;
+        st.titles = shs.map((s, i) => ({ n: i + 1, t: `${i + 1}. ${s.title || 'лист без названия'}`, kind: s.kind === 'spec' ? 'light' : s.kind || '', spec: s.kind === 'spec', floor: SYM.floorOf(s.title) || 0 }));
+        // лист для старта — план света: в названии или в штампе «осветительного оборудования / освещения», больше всего марок-подписей
+        const sc = shs.map((s, i) => { if (st.titles[i].spec) return -1; const tx = s.objs.filter(o => o && o.s != null), lt = /осветит|освещени|светильник/i.test(s.title) || tx.some(o => /осветительного\s+оборуд|план\S*\s+освещ/i.test(o.s) && o.h >= tx[0].h * 0.5);
+          return (lt ? 1000 : 0) + tx.filter(o => /^[A-Za-zА-ЯЁа-яё]{1,4}-?\d{1,3}$/.test(o.s.trim())).length; });
+        const bi = sc.indexOf(Math.max(...sc)), best = sc[bi] >= 1000 ? st.titles[bi] : st.titles.find(t => t.kind === 'light' && !t.spec) || st.titles[0];
+        if (best === st.titles[bi]) best.kind = 'light';
+        $('#dPage').innerHTML = st.titles.map(t => `<option value="${t.n}">${esc(t.t)}</option>`).join(''); $('#dPage').value = best.n; $('#dMode').value = best.kind || kind; }
+      else { $('#dPage').innerHTML = `<option value="1">${esc(st.titles[0].t)}</option>`; $('#dPage').value = 1; $('#dMode').value = kind; }
       setMsg(`DWG прочитан: линий ${st.dwg.F.lines.length}, текстов ${st.dwg.F.texts.length}, вставок блоков ${st.dwg.F.inserts.length}${st.dwg.F.truncated ? ' (чертёж очень большой — показана часть)' : ''}. Нажмите «Открыть лист».`);
     } catch (err) { st.dwg = null; setMsg('Не удалось прочитать DWG: ' + err.message + '. Попробуйте сохранить файл в AutoCAD как DXF или PDF.'); }
   }
@@ -157,6 +168,7 @@
     if (!again) snapSheet();   // найденное на прежнем листе — для общих рамок (розетки на одном листе, выключатели на другом)
     const shv = +$('#dSharp').value; if (!again) SC = st.dwg ? 3 : shv || 3;
     st.page = +$('#dPage').value; st.mode = $('#dMode').value; setMsg(SC > 3 ? 'Открываю лист в высокой чёткости…' : 'Открываю лист…'); await new Promise(r => setTimeout(r, 20));
+    if (st.dwgSheets) st.dwg = DWG.sub(st.dwgAll, st.dwgSheets[st.page - 1]);   // лист альбома DWG — свой кадр
     st.cv = await renderPage(SC); st.ink = SYM.ink(st.cv);
     const pi = st.dwg ? { items: DWG.items(st.dwg), W: st.cv.width } : await SYM.pageItems(st.doc, st.page, SC); st.items = pi.items;
     st.hlRoom = -1; st.roomMap = null;
@@ -216,6 +228,7 @@
     { const wm = st.samples.filter(q => q.mark).length; if (wm >= 3 && wm >= st.samples.length * 0.7) st.samples = st.samples.filter(q => q.mark); }
     // марки позиций вида «Р-1», «Р-3» (розетки) — не подписи рамок «Р-0N»
     if (st.samples.some(q => q.mark && /^[РP]\s*-\s*\d$/.test(q.mark))) st.frameLbl = [];
+    if (st.dwgSheets && !st.samples.length) dwgSpec();
     if (st.dwg) dwgSamples();
     // «чёткость: авто» — значки в легенде мелкие (меньше ~18 px при 3 px/pt): открыть лист заново вдвое крупнее, если по памяти помещается
     if (!st.dwg && !shv && SC === 3 && st.samples.length >= 3) { const sz = st.samples.map(q => Math.max(q.w, q.h)).sort((a, b) => a - b), med = sz[sz.length >> 1];
@@ -243,6 +256,9 @@
       if (bx) st.exclude.push({ x0: 0, y0: 0, x1: bx + 2, y1: st.cv.height }); }
     $('#dWork').hidden = false; fit(); drawSamples(); draw();
     await autoRooms();
+    if (st.dwg && st.specFrom) { const n = runMarks(); drawSamples(); draw(); drawGroups(); results();
+      const off = st.samples.filter(s => s.mark && s.qty != null && st.dets.filter(d => d.ti === st.samples.indexOf(s)).length !== +s.qty).length;
+      setMsg(`Лист ${st.page}: позиции из спецификации листа ${st.specFrom} — ${st.samples.length}; по маркам на плане найдено ${n}${off ? `. Не совпало с количеством в спецификации: ${off} — сверьте справа (трек, лента — в метрах)` : ' — всё совпало со спецификацией'}.`); return; }
     if (st.dwg) { drawGroups(); results(); const v = st.samples.filter(s => s.vec), n = st.dets.filter(d => d.vec).length;
       setMsg(st.dwgInfo.mode === 'dialux' ? `DWG (экспорт DIALux): позиций ${v.length}, светильников по индексам ${n}${st.dwgInfo.title ? ' — «' + st.dwgInfo.title + '»' : ''}. Количество посчитано по объектам чертежа; ленты — в метрах и бухтах. Сверьте с таблицей «Число» справа.`
         : v.length ? `DWG: типов значков (блоков) ${v.length}${st.dwgInfo.samples.some(s => s.inLegend) ? ' из условных обозначений' : ''}, найдено ${n}. Лишние типы снимите галочкой, подпись и модель поправьте справа. Значки, нарисованные без блоков, ищутся как в PDF: «▭ образец» → «Найти значки».`
@@ -277,12 +293,14 @@
     const mode = st.mode, own = kindRx(mode), alien = kindRx(mode === 'eui' ? 'light' : 'eui');
     const order = (st.titles || []).filter(t => t.n !== st.page).sort((a, b) => (b.kind === mode) - (a.kind === mode) || Math.abs(a.n - st.page) - Math.abs(b.n - st.page)).slice(0, 40);
     let best = null;
-    for (const t of order) { let p; try { p = await SYM.pageItems(st.doc, t.n, SC); } catch (e) { continue; }
+    const dw = n => DWG.sub(st.dwgAll, st.dwgSheets[n - 1]);   // лист альбома DWG
+    if (st.dwg && !st.dwgSheets) return null;
+    for (const t of order) { let p; try { p = st.dwgSheets ? (P => ({ items: DWG.items(P), W: Math.ceil((P.ext.x1 - P.ext.x0) * P.k) }))(dw(t.n)) : await SYM.pageItems(st.doc, t.n, SC); } catch (e) { continue; }
       const l = SYM.legendRows(p.items, p.W), n = l.rows.filter(r => own.test(r.label) && !alien.test(r.label)).length;
       if (n >= 2 && (!best || n > best.n)) best = { n, page: t.n, l, p }; }
     if (!best) return null;
     setMsg(`Своей легенды на листе нет — беру условные обозначения с листа ${best.page}…`);
-    const l = best.l, rows = l.rows, src = await SYM.render(st.doc, best.page, SC);
+    const l = best.l, rows = l.rows, src = st.dwgSheets ? DWG.render(dw(best.page), 1) : await SYM.render(st.doc, best.page, SC);
     const y0 = Math.max(0, Math.min(...rows.map(r => r.icon.y0), l.head ? l.head.y - l.head.h * 2 : 1e9) - 10), y1 = Math.min(src.height, Math.max(...rows.map(r => Math.max(r.icon.y1, r.y + r.h * 0.5))) + 10);
     const x0 = Math.max(0, Math.min(...rows.map(r => r.icon.x0)) - 20);
     const its = best.p.items.filter(i => i.y >= y0 && i.y <= y1 + 2 && i.x >= x0 && i.x < x0 + src.width * 0.4);
@@ -356,6 +374,33 @@
     const s = { label, bb, qty, g: c.g, w: c.w, h: c.h, color: COLORS[i % COLORS.length], on: !fr, frame: fr || 0, extra: [] };
     classify(s);
     st.samples.push(s); return s;
+  }
+  /** Альбом DWG: позиции — из таблицы «Спецификация …» другого листа (Поз. | Наименование | Производитель | Кол.), на плане — марки «СВ-1» текстом.
+   *  Берётся лист-спецификация, у которого больше всего марок встречается на открытом плане. */
+  function dwgSpec() {
+    st.specFrom = 0; const MK = /^[A-Za-zА-ЯЁа-яё]{1,4}\s?-?\s?\d{1,3}[a-zа-я]?$/, plan = textBoxes(), onPlan = m => plan.filter(b => b.s.replace(/\s/g, '') === m);
+    let best = null;
+    st.dwgSheets.forEach((sh, si) => { if (si === st.page - 1) return; const tt = sh.objs.filter(o => o && o.s != null); const hdr = tt.filter(t => /^поз\.?$/i.test(t.s.trim())); if (!hdr.length) return;
+      const rows = [];
+      hdr.forEach(H => { const h = H.h, same = tt.filter(t => Math.abs(t.y - H.y) < h * 1.5 && t.x > H.x && t.x < H.x + h * 120);
+        const kol = same.filter(t => /^кол/i.test(t.s.trim())).sort((a, b) => a.x - b.x)[0], name = same.find(t => /^наимен/i.test(t.s.trim())), man = same.find(t => /^производ|^изготов/i.test(t.s.trim()));
+        if (!kol) return; const xR = kol.x + h * 4, nx = hdr.filter(o => o !== H && o.x > H.x && o.x < xR && Math.abs(o.y - H.y) < h * 2).length; if (nx) return;
+        const mk = tt.filter(t => t.y < H.y - h && Math.abs(t.x - H.x) < h * 3 && MK.test(t.s.trim())).sort((a, b) => b.y - a.y);
+        mk.forEach((m, k) => { const top = k ? (mk[k - 1].y + m.y) / 2 : H.y - h, bot = k < mk.length - 1 ? (m.y + mk[k + 1].y) / 2 : m.y - h * 12;
+          const band = tt.filter(t => t.y <= top && t.y > bot && t !== m);
+          const desc = band.filter(t => t.x > H.x + h * 2 && t.x < (man ? man.x - h : kol.x - h * 2) && !/^шт\.?$|^п\.?\s?м\.?$|^пог\.?\s?м\.?$/i.test(t.s.trim())).sort((a, b) => b.y - a.y || a.x - b.x).map(t => t.s.trim());
+          const mf = man ? band.filter(t => Math.abs(t.x - man.x) < h * 4 && t.x < kol.x - h).map(t => t.s.trim()).join(' ') : '';
+          const q = band.filter(t => t.x > kol.x - h * 2 && t.x < kol.x + h * 4 && /^\d+([.,]\d+)?$/.test(t.s.trim())).sort((a, b) => Math.abs(a.y - m.y) - Math.abs(b.y - m.y))[0];
+          const unit = band.some(t => /^п\.?\s?м\.?$|^пог\.?\s?м\.?$/i.test(t.s.trim()) && t.x > kol.x - h * 6 && t.x < kol.x + h * 6) ? 'м' : '';
+          rows.push({ mark: m.s.replace(/\s/g, ''), desc: desc.join(' ').replace(/\s+/g, ' ').trim(), man: mf.replace(/^-+$/, ''), qty: q ? +q.s.replace(',', '.') : null, unit }); }); });
+      if (!rows.length) return; const hit = rows.filter(r => onPlan(r.mark).length).length;
+      if (hit >= 2 && (!best || hit > best.hit)) best = { hit, rows, n: si + 1 }; });
+    if (!best) return;
+    st.specFrom = best.n;
+    best.rows.forEach(r => { const occ = onPlan(r.mark); if (!occ.length) return; const b = occ[0];
+      const label = `${r.mark} — ${r.desc.replace(/^(Previous\s+Next\s+)/i, '')}${r.man && !/^(---|—|-)$/.test(r.man) ? ' (' + r.man + ')' : ''}`.slice(0, 200) + (r.unit && r.qty ? ` — ${r.qty} м по спецификации` : '');
+      const s = addSample(label, { x: Math.max(0, Math.floor(b.x - 2)), y: Math.max(0, Math.floor(b.y - 2)), w: Math.ceil(b.w + 4), h: Math.ceil(b.h + 4) }, r.unit ? null : r.qty);
+      s.mark = r.mark; s.specMark = true; s.fromSheet = best.n; s.kind = 'light'; if (r.unit) s.specLen = r.qty; });
   }
   /* ---------- марки: значок на плане подписан кодом (L1, Br2, Tr3, Le, ОБ-1) — ищем по текстовому слою PDF ---------- */
   const MARK_RX = /^(?=.{1,6}$)[A-Za-zА-Яа-яЁё]{1,4}[-.]?\d{0,3}[A-Za-zА-Яа-я]?$/;
@@ -432,7 +477,7 @@
   /** Все вхождения марки на листе (без таблиц и вне области поиска). */
   function findMarks(s, ti) {
     const ex = st.exclude || [], R = st.region || { x0: 0, y0: 0, x1: 1e9, y1: 1e9 };
-    return textBoxes().filter(b => b.s === s.mark && inBox(b, R) && !ex.some(e => inBox(b, e)) && !(Math.abs(b.x - s.bb.x) < 2 && Math.abs(b.y - s.bb.y) < 2))
+    return textBoxes().filter(b => b.s === s.mark && inBox(b, R) && !ex.some(e => inBox(b, e)) && !(!s.specMark && Math.abs(b.x - s.bb.x) < 2 && Math.abs(b.y - s.bb.y) < 2))   // образец из спецификации другого листа — рамка на самом плане, её не пропускать
       .map(b => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.max(6, Math.round(b.w)), h: Math.max(6, Math.round(b.h)), ti, c: 1, mark: true }));
   }
   function setMark(s, m) { s.mark = m.s; s.bb = { x: Math.round(m.x), y: Math.round(m.y), w: Math.max(6, Math.round(m.w)), h: Math.max(6, Math.round(m.h)) }; const c = SYM.cut(st.ink, s.bb); Object.assign(s, { g: c.g, w: c.w, h: c.h }); }

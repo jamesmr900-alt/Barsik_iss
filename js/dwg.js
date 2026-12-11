@@ -172,6 +172,50 @@
     const W = ext.x1 - ext.x0, H = ext.y1 - ext.y0, k = Math.min(7000 / W, 7000 / H, Math.sqrt(2.2e7 / (W * H)));
     return { db, F, ext, k, name };
   };
+  /** Альбом в одном поле модели (PDF → DWG, все листы рядом): листы по пустым промежуткам между ними — сначала по X, потом по Y.
+   *  Название листа — из штампа (текст «План…/Спецификация…/Развертки…» ближе к правому нижнему углу), вид — по названию. */
+  D.sheets = P => {
+    const F = P.F, all = [];
+    const add = (p, o) => { let x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18; for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } all.push([x0, x1, y0, y1, o]); };
+    F.lines.forEach(l => add(l.p, l)); F.fills.forEach(f => add(f.p, f)); F.texts.forEach(t => all.push([t.x, t.x + t.h * t.s.length * 0.6, t.y, t.y + t.h, t]));
+    if (all.length < 5000) return null;
+    const split = (L, ax, minGap) => { // ax 0 — X, 1 — Y: отрезки, разделённые пустыми промежутками ≥ minGap
+      const a = ax ? 2 : 0, srt = L.slice().sort((p, q) => p[a] - q[a]), out = []; let cur = [], end = -1e18;
+      for (const r of srt) { if (cur.length && r[a] > end + minGap) { out.push(cur); cur = []; end = -1e18; } cur.push(r); if (r[a + 1] > end) end = r[a + 1]; }
+      if (cur.length) out.push(cur); return out; };
+    const W = P.ext.x1 - P.ext.x0, H = P.ext.y1 - P.ext.y0, g = Math.max(W, H) * 0.0004;
+    let parts = split(all, 0, g); if (parts.length < 4) return null;
+    parts = parts.flatMap(p => split(p, 1, g));
+    const bb = p => { let x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18; for (const r of p) { if (r[0] < x0) x0 = r[0]; if (r[1] > x1) x1 = r[1]; if (r[2] < y0) y0 = r[2]; if (r[3] > y1) y1 = r[3]; } return { x0, x1, y0, y1 }; };
+    // листы — крупные куски (≥ 30 % медианного размера); мелкие (подписи между листами) — к ближайшему листу
+    const S = parts.map(p => ({ p, b: bb(p) })), ar = S.map(s => (s.b.x1 - s.b.x0) * (s.b.y1 - s.b.y0)).sort((a, b) => a - b), med = ar[ar.length >> 1] || 1;
+    const big = S.filter(s => (s.b.x1 - s.b.x0) * (s.b.y1 - s.b.y0) >= med * 0.3); if (big.length < 3) return null;
+    S.filter(s => !big.includes(s)).forEach(s => { const cx = (s.b.x0 + s.b.x1) / 2, cy = (s.b.y0 + s.b.y1) / 2; let bst = null, bd = 1e30;
+      for (const t of big) { const dx = Math.max(t.b.x0 - cx, 0, cx - t.b.x1), dy = Math.max(t.b.y0 - cy, 0, cy - t.b.y1), d = dx * dx + dy * dy; if (d < bd) { bd = d; bst = t; } } if (bst) bst.p.push(...s.p); });
+    big.forEach(s => { s.b = bb(s.p); });
+    big.sort((a, b) => Math.abs(a.b.x0 - b.b.x0) > (a.b.x1 - a.b.x0) * 0.5 ? a.b.x0 - b.b.x0 : b.b.y1 - a.b.y1);
+    const TITLE = /^(фрагмент\s+)?(план|схем|специфик|ведомост|развертк|развёртк|узл|разрез|фасад|экспликац|перечень|таблиц|легенд|общие\s+данн|титул|обмерн)/i;
+    return big.map((s, i) => {
+      const T = s.p.map(r => r[4]).filter(o => o && o.s != null), b = s.b, w = b.x1 - b.x0, h = b.y1 - b.y0;
+      // название: в штампе (правый нижний угол) — иначе самая крупная подходящая надпись листа
+      const cand = T.filter(t => TITLE.test(t.s.trim()) && t.s.length > 8);
+      const st = cand.filter(t => t.x > b.x0 + w * 0.45 && t.y < b.y0 + h * 0.3).sort((p, q) => (q.h - p.h) || (p.y - q.y))[0];
+      let t0 = st || cand.sort((p, q) => q.h - p.h)[0], title = t0 ? t0.s.trim() : '';
+      if (t0) { const nx = T.filter(t => t !== t0 && Math.abs(t.x - t0.x) < t0.h * 2 && t.y < t0.y && t.y > t0.y - t0.h * 3.5 && !TITLE.test(t.s)).sort((p, q) => q.y - p.y); nx.slice(0, 2).forEach(t => { title += ' ' + t.s.trim(); }); }
+      const txt = T.map(t => t.s).join(' ');
+      const kind = /специфик|ведомост|перечень/i.test(title) ? 'spec' : /освет|светил|групп\S*\s+включ|потол|карниз/i.test(title) ? 'light' : /розет|выключ|электро/i.test(title) ? 'eui' : /освет|светильн/i.test(txt) ? 'light' : '';
+      return { i, b, n: s.p.length, title: title.replace(/\s+/g, ' ').slice(0, 140), kind, objs: s.p.map(r => r[4]) };
+    });
+  };
+  /** Один лист альбома как отдельный чертёж (свой кадр и масштаб). */
+  D.sub = (P, sh) => {
+    if (sh._P) return sh._P;
+    const set = new Set(sh.objs), F = { lines: P.F.lines.filter(o => set.has(o)), fills: P.F.fills.filter(o => set.has(o)), texts: P.F.texts.filter(o => set.has(o)), layers: P.F.layers };
+    const b = sh.b; F.inserts = P.F.inserts.filter(q => q.x >= b.x0 && q.x <= b.x1 && q.y >= b.y0 && q.y <= b.y1);
+    const m = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.01, ext = { x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m };
+    const W = ext.x1 - ext.x0, H = ext.y1 - ext.y0, k = Math.min(7000 / W, 7000 / H, Math.sqrt(2.2e7 / (W * H)));
+    return (sh._P = { db: P.db, F, ext, k, name: P.name, sheet: sh.i + 1 });
+  };
   /** Мировые координаты → пиксели картинки (масштаб s относительно базового). */
   D.toPx = (P, x, y, s = 1) => [(x - P.ext.x0) * P.k * s, (P.ext.y1 - y) * P.k * s];
 
