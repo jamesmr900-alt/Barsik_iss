@@ -133,6 +133,12 @@ export async function GET(req) {
       const [days] = await pipe([['SMEMBERS', 't:days']]); const D = (days || []).sort(), out = {};
       for (const d of D) { const [log, set, bon] = await pipe([['LRANGE', 't:log:' + d, 0, -1], ['GET', 't:set:' + d], ['HGETALL', 't:bon:' + d]]);
         out[d] = { log: (log || []).map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean), set: set ? JSON.parse(set) : [], bonus: pairs(bon) }; }
+      // до 14.12 показанные варианты в лог турнира не писались — берём их из памяти аналогов (тот же ответ: образец, выбор, время ±15 с)
+      const [lr] = await pipe([['LRANGE', 'maytoni:analog_picks', 0, 49999]]); const G = {};
+      for (const x of lr || []) { let p; try { p = JSON.parse(x); } catch (e) { continue; } if (p.src !== 'game' || !p.refArt || !Array.isArray(p.shown)) continue; (G[p.refArt] || (G[p.refArt] = [])).push(p); }
+      for (const d in out) for (const e of out[d].log) { if (e.undo || e.skip || e.photo || e.shown) continue;
+        const c = (G[e.ref] || []).filter(p => (p.chosen || '-') === e.choice && Math.abs((p.t || 0) - e.t) < 15000).sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))[0];
+        if (c) { e.shown = c.shown.slice(0, 4); const i = e.choice && e.choice !== '-' && !e.own ? e.shown.indexOf(e.choice) : -1; e.pos = i >= 0 ? i + 1 : 0; e.shownFrom = 'learn'; } }
       const nicks = [...new Set(Object.values(out).flatMap(o => o.log.map(e => e.nick)))], pr = await profiles(nicks);
       return J({ end: T_END, days: out, players: pr });
     }
