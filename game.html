@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Maytoni · Найди похожий</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23111%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22%23b08d57%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/app.css?v=202612111741">
+<link rel="stylesheet" href="css/app.css?v=202612140909">
 <style>
 /* Игра «Найди похожий»: пользователи без ИИ пополняют общую память аналогов Барсика.
    Образец — светильник каталога, 4 варианта другой серии того же типа; выбор пишется в ту же базу, что и выбор в чате Барсика. */
@@ -93,9 +93,9 @@
     <div id="lookOut" class="mute" style="margin-top:8px">Здесь видно, какие артикулы выбирали как похожие на заданный — без ИИ, по ответам пользователей.</div>
   </section>
 </main>
-<script src="js/config.js?v=202612111741"></script>
-<script src="js/engine.js?v=202612111741"></script>
-<script src="js/analogs.js?v=202612111741"></script>
+<script src="js/config.js?v=202612140909"></script>
+<script src="js/engine.js?v=202612140909"></script>
+<script src="js/analogs.js?v=202612140909"></script>
 <script>
 {
   const $ = s => document.querySelector(s);
@@ -314,11 +314,11 @@
     ANALOGS.record(ev);
     mine++; try { localStorage.setItem('maytoni_game_n', mine); } catch (e) { }
     score();
-    if (RATED() && USER && R && MODE !== 'train') { await rate('ext:' + R.id, ev.chosen || '-', !!own, cur.daily); setTimeout(round, 700); } else setTimeout(round, i >= 0 || own ? 350 : 150);
+    if (RATED() && USER && R && MODE !== 'train') { await rate('ext:' + R.id, ev.chosen || '-', !!own, cur.daily, ev); setTimeout(round, 700); } else setTimeout(round, i >= 0 || own ? 350 : 150);
   }
   // ответ → сервер: баллы, сколько коллег ответили так же; плашка на 1,5 с
-  async function rate(ref, choice, own, daily) {
-    let r; try { r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: daily ? 'tans' : 'ans', nick: USER.nick, ref, choice, own }) })).json(); } catch (e) { return; }
+  async function rate(ref, choice, own, daily, ev) {
+    let r; try { r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: daily ? 'tans' : 'ans', nick: USER.nick, ref, choice, own, shown: ev && ev.shown, pos: ev && ev.pos }) })).json(); } catch (e) { return; }
     if (!r || !r.ok) { if (r && /представьтесь/.test(r.error || '')) { USER = null; register(); } else if (r && r.tour) { await loadDay(); cats(); } return; }
     if (r.training) return;
     const pct = r.others ? Math.round(r.same * 100 / r.others) : null;
@@ -350,7 +350,7 @@
       let r; try { r = await (await fetch('/api/game', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'reg', nick: n, name: f + ' ' + l }) })).json(); } catch (e) { m.querySelector('#rgE').textContent = 'Нет связи с сервером, попробуйте ещё раз'; return; }
       if (!r.ok) { m.querySelector('#rgE').textContent = r.error || 'Не получилось'; return; }
       USER = { nick: r.nick, name: r.name }; try { localStorage.setItem('maytoni_game_user', JSON.stringify(USER)); } catch (e) { }
-      m.remove(); await loadDay(); cats(); meBar(); loadBoard(); round();
+      m.remove(); await loadDay(); cats(); meBar(); loadBoard(); round(); endWatch();
     };
     m.querySelector('#rgGo').onclick = go; m.querySelectorAll('input').forEach(x => x.onkeydown = e => { if (e.key === 'Enter') go(); });
   }
@@ -381,18 +381,49 @@
     document.body.appendChild(m);
     m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { m.remove(); if (b.dataset.v === '1') { round.trainOk = true; MODE = 'train'; cats(); round(); } });
   }
+  // окончание турнира: предупреждение при первом за день входе, в момент окончания — итоговая таблица сама
+  const END_TXT = 'в четверг, 17 декабря, в 18:00 (МСК)';
+  function endWatch() {
+    const T = TOUR && TOUR.tour; if (!T || !T.end) return; const left = T.end - Date.now();
+    if (T.reason === 'after') { try { if (!localStorage.getItem('maytoni_tour_final_seen')) { localStorage.setItem('maytoni_tour_final_seen', '1'); showFinal(); } } catch (e) { showFinal(); } return; }
+    if (left > 0 && left < 2 ** 31 - 1e4 && !endWatch.t) endWatch.t = setTimeout(async () => { await loadDay(); cats(); tourBar(); await loadBoard(); showFinal(); }, left + 4000);
+    if (T.reason === 'before') return;
+    const k = 'maytoni_tour_end_warn_' + today(); try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch (e) { }
+    let days = 0; for (let t = Date.now(); t < T.end; t += 864e5) { const w = new Date(t + 3 * 3600e3).getUTCDay(); if (w && w !== 6) days++; } const m = document.createElement('div'); m.className = 'gm-modal';
+    m.innerHTML = `<div style="max-width:460px"><h3 style="margin:0 0 8px">${T.lastDay ? 'Сегодня последний день турнира!' : 'Скоро финал турнира'}</h3>
+      <p style="margin:0 0 8px">Турнир «Найди похожий» завершится <b>${END_TXT}</b>.${T.lastDay ? '' : ` Осталось турнирных дней: <b>${Math.max(1, days)}</b> (включая сегодня).`}</p>
+      <p style="margin:0 0 8px">${T.lastDay ? 'Набор дня нужно пройти до 18:00 — после этого ответы в турнир не засчитываются.' : 'В последний день набор дня нужно пройти до 18:00 — после этого ответы в турнир не засчитываются.'}</p>
+      <p class="mute" style="margin:0 0 14px;font-size:13px">Итоговая таблица появится на этой странице сразу после окончания. Бонусы +2 за последний день начислятся в 18:00.</p>
+      <div class="gm-act" style="margin:0"><button class="gm-btn" data-v="1">Понятно, играю</button></div></div>`;
+    document.body.appendChild(m); m.querySelector('[data-v]').onclick = () => m.remove();
+  }
+  async function showFinal() {
+    let r; try { r = await (await fetch('/api/game?op=final&nick=' + encodeURIComponent(USER ? USER.nick : ''))).json(); } catch (e) { return; }
+    if (!r || !r.rows) return; const fin = r.tour && r.tour.reason === 'after', me = r.rows.find(x => x.me), prize = { 1: '15 микоинов', 2: '10 микоинов', 3: '5 микоинов' };
+    const m = document.createElement('div'); m.className = 'gm-modal';
+    const row = x => `<tr class="${x.me ? 'me' : ''}"${x.place <= 3 ? ' style="background:#fbf3df"' : ''}><td>${x.place <= 3 ? ['🥇', '🥈', '🥉'][x.place - 1] : x.place}</td><td><b>${esc(x.nick)}</b><br><span class="mute" style="font-size:12px">${esc(x.name)}</span></td><td class="n">${x.points} б.</td><td class="n mute">${x.answers} отв.</td><td class="mute" style="font-size:12px">${prize[x.place] || ''}</td></tr>`;
+    m.innerHTML = `<div style="max-width:560px;width:94vw"><h3 style="margin:0 0 6px">${fin ? 'Турнир «Найди похожий» завершён!' : 'Положение в турнире'}</h3>
+      <p class="mute" style="margin:0 0 10px;font-size:13px">Итоговая таблица за всё время турнира${fin ? ' (10–17 декабря)' : ''}. Перед вручением призов организатор проверит ответы лидеров на честную игру.</p>
+      ${me ? `<p style="margin:0 0 10px">Ваш результат: <b>${me.place}-е место</b>, ${me.points} б.</p>` : ''}
+      <div style="max-height:55vh;overflow:auto"><table class="gm-lb" style="width:100%">${r.rows.map(row).join('') || '<tr><td class="mute">Нет участников</td></tr>'}</table></div>
+      <p style="margin:10px 0 12px">Спасибо всем участникам — ваши ответы уже учат Барсика подбирать аналоги точнее. Игра остаётся открытой: можно продолжать играть вне турнира.</p>
+      <div class="gm-act" style="margin:0"><button class="gm-btn" data-v="1">Закрыть</button></div></div>`;
+    document.body.appendChild(m); m.querySelector('[data-v]').onclick = () => m.remove();
+  }
   // плашка турнира: сколько пройдено, пропуски, итоги прошлого дня; в выходные и до старта — тренировка
   function tourBar() {
     const el = $('#tour'); if (!RATED() || !TOUR || !TOUR.tour) { el.hidden = true; return; }
     const T = TOUR.tour; let h = '';
     if (T.reason === 'before') h = `<b>Турнир стартует 10 декабря в 11:00 (МСК).</b> Сейчас можно потренироваться — баллы идут во вкладку «Вне турнира».`;
     else if (T.reason === 'weekend') h = `<b>Турнир продолжится в понедельник, сейчас можно только потренироваться.</b> Баллы идут во вкладку «Вне турнира».`;
-    else if (T.reason === 'after') h = `<b>Турнир завершён.</b> Свободная игра — баллы идут во вкладку «Вне турнира».`;
+    else if (T.reason === 'after') h = `<b>Турнир завершён.</b> <a id="tbFinal" style="cursor:pointer;text-decoration:underline">Итоговая таблица</a> · свободная игра — баллы идут во вкладку «Вне турнира».`;
     else if (MODE === 'tour') h = `<b>Турнир · набор дня:</b> пройдено ${TOUR.answered} из ${TOUR.nDay} · пропусков осталось ${TOUR.nSkip - TOUR.skips}`;
     else if (MODE === 'train') h = `<b>Набор дня пройден.</b> Тренировка без баллов — ответы учат Барсика. <a id="tbBack" style="cursor:pointer;text-decoration:underline">к итогам дня</a>`;
     else if (MODE === 'done') h = `<b>Набор дня пройден</b> — ${TOUR.answered} из ${TOUR.nDay}.`;
     const L = TOUR.last; if (L && L.points != null) h += `<br><span class="mute">За прошлый турнирный день (${L.day.split('-').reverse().slice(0, 2).join('.')}): ${L.points} б., из них бонус за совпадение с большинством +${L.bonus}.</span>`;
+    if (T.end && T.reason !== 'after' && T.reason !== 'before') h += T.lastDay ? `<br><b style="color:#a33">Сегодня последний день турнира — ответы принимаются до 18:00 (МСК).</b>` : `<br><span class="mute">Турнир завершится ${END_TXT}.</span>`;
     el.innerHTML = h; el.hidden = !h;
+    const fl = $('#tbFinal'); if (fl) fl.onclick = showFinal;
     const bk = $('#tbBack'); if (bk) bk.onclick = () => { MODE = 'done'; round.trainOk = false; cats(); round(); };
   }
   const confirmOut = () => true;
@@ -444,7 +475,7 @@
     [...EXT, ...POOL].forEach(r => { if (/arlight/i.test(r.site || '') && /неон|neon/i.test(r.name || '')) r.kind = 'неон'; });
     if (ANALOGS.BUNDLE) { const okE = r => PHS && PHS.has('ext:' + r.id); EXT = EXT.filter(okE); POOL = POOL.filter(okE); }
     buildPool(); cats();
-    if (RATED()) { await loadDay(); cats(); meBar(); tourBar(); loadBoard(); if (!USER) { $('#play').innerHTML = '<p class="mute">Представьтесь, чтобы играть в турнире.</p>'; register(); return; } }
+    if (RATED()) { await loadDay(); cats(); meBar(); tourBar(); loadBoard(); if (USER) endWatch(); if (!USER) { $('#play').innerHTML = '<p class="mute">Представьтесь, чтобы играть в турнире.</p>'; register(); return; } }
     round(); })();
 }
 </script>

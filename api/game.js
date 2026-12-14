@@ -22,21 +22,21 @@ const pipe = async cmds => {
   return (await r.json()).map(x => x.result);
 };
 const day = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });   // 2026-12-03 по Москве
-const T_START = Date.parse(process.env.T_START || '2026-12-10T11:00:00+03:00'), T_END = process.env.T_END ? Date.parse(process.env.T_END) : Infinity;
+const T_START = Date.parse(process.env.T_START || '2026-12-10T11:00:00+03:00'), T_END = Date.parse(process.env.T_END || '2026-12-17T18:00:00+03:00');   // окончание — решение организатора: 17.12.2026 18:00 МСК
 const N_DAY = 40, N_SKIP = 3, N_PHOTO = 7;   // + до 7 замен «фото не загрузилось» (не тратят пропуски)
 const SERVICE = v => v === '~skip' || v === '~photo';
 const wd = (t = Date.now()) => new Date(t + 3 * 3600e3).getUTCDay();   // день недели по Москве: 0 — вс, 6 — сб
 function tour(t = Date.now()) {
   const d = day(t);
-  if (t < T_START) return { active: false, reason: 'before', day: d, start: T_START };
-  if (t >= T_END) return { active: false, reason: 'after', day: d };
-  if (wd(t) === 0 || wd(t) === 6) return { active: false, reason: 'weekend', day: d };
-  return { active: true, day: d, friday: wd(t) === 5 };
+  if (t < T_START) return { active: false, reason: 'before', day: d, start: T_START, end: T_END };
+  if (t >= T_END) return { active: false, reason: 'after', day: d, end: T_END };
+  if (wd(t) === 0 || wd(t) === 6) return { active: false, reason: 'weekend', day: d, end: T_END };
+  return { active: true, day: d, friday: wd(t) === 5, end: T_END, lastDay: day(T_END) === d };
 }
 // итоги прошедших турнирных дней: +2 тем, чей выбор совпал с большинством (≥3 других ответивших, больше половины — то же)
 async function finalize() {
   const today = day(); const [days] = await pipe([['SMEMBERS', 't:days']]);
-  for (const d of (days || []).filter(x => x < today).sort()) {
+  for (const d of (days || []).filter(x => x < today || Date.now() >= T_END).sort()) {   // после окончания турнира подводится и последний день
     const [lock] = await pipe([['SET', 't:fin:' + d, Date.now(), 'NX']]); if (!lock) continue;
     const [raw] = await pipe([['GET', 't:set:' + d]]); let set = []; try { set = JSON.parse(raw) || []; } catch (e) { }
     const bon = {};
@@ -122,6 +122,20 @@ export async function GET(req) {
       const undos = me ? +((await pipe([['HGET', 't:undo:' + d, me]]))[0]) || 0 : 0;
       return J({ tour: T, undos, nUndo: N_UNDO, set: setRaw ? JSON.parse(setRaw) : null, done: Object.keys(M), answered: Object.values(M).filter(v => !SERVICE(v)).length, skips: +skips || 0, swaps: +swaps || 0, nDay: N_DAY, nSkip: N_SKIP, nPhoto: N_PHOTO, last: lastBon });
     }
+    if (q.get('op') === 'final') {     // итоговая таблица турнира целиком (после окончания; до него — текущее положение)
+      const [all] = await pipe([['ZREVRANGE', 't:lb', 0, -1, 'WITHSCORES']]); const L = []; let place = 0, prev = null;
+      for (let i = 0; i < (all || []).length; i += 2) { const sc = +all[i + 1]; if (sc !== prev) { place++; prev = sc; } L.push({ n: all[i], s: sc, place }); }
+      const ids = L.map(x => x.n), [cnt] = ids.length ? await pipe([['HMGET', 't:cnt', ...ids]]) : [[]], pr = await profiles(ids);
+      return J({ tour: tour(), end: T_END, rows: L.map((x, i) => ({ place: x.place, nick: pr[x.n].nick, name: pr[x.n].name, points: x.s, answers: +cnt[i] || 0, me: x.n === me })) });
+    }
+    if (q.get('op') === 'export') {    // выгрузка для организатора: все действия турнира по дням (ответ, пропуск, замена фото, отмена) + профили
+      const K = process.env.EXPORT_KEY || process.env.FEEDBACK_KEY; if (K && q.get('key') !== K) return J({ error: 'нужен ключ' }, 403);
+      const [days] = await pipe([['SMEMBERS', 't:days']]); const D = (days || []).sort(), out = {};
+      for (const d of D) { const [log, set, bon] = await pipe([['LRANGE', 't:log:' + d, 0, -1], ['GET', 't:set:' + d], ['HGETALL', 't:bon:' + d]]);
+        out[d] = { log: (log || []).map(x => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean), set: set ? JSON.parse(set) : [], bonus: pairs(bon) }; }
+      const nicks = [...new Set(Object.values(out).flatMap(o => o.log.map(e => e.nick)))], pr = await profiles(nicks);
+      return J({ end: T_END, days: out, players: pr });
+    }
     if (q.get('op') === 'done') {    // какие из образцов (набор дня) человек уже оценил — прогресс не теряется при смене устройства / очистке браузера
       const refs = String(q.get('refs') || '').split(',').filter(Boolean).slice(0, 40);
       if (!me || !refs.length) return J({ done: [] });
@@ -199,7 +213,7 @@ export async function POST(req) {
       const res = await pipe([['HSET', `t:ans:${d}:${ref}`, me, choice], ['HSET', `t:usr:${d}:${me}`, ref, choice],
         ['ZINCRBY', 't:lb', pts, me], ['ZINCRBY', 't:lb:' + d, pts, me], ['HINCRBY', 't:cnt', me, 1], ['HINCRBY', 't:cnt:' + d, me, 1], ['SADD', 't:days', d],
         ['HSETNX', 'g:ans:' + ref, me, choice], ['HSETNX', 'g:usr:' + me, ref, choice],      // для Match
-        ['RPUSH', 't:log:' + d, JSON.stringify({ nick: me, ref, choice, own: own ? 1 : 0, pts, t: Date.now() })]]);
+        ['RPUSH', 't:log:' + d, JSON.stringify({ nick: me, ref, choice, own: own ? 1 : 0, pts, t: Date.now(), shown: Array.isArray(b.shown) ? b.shown.slice(0, 4).map(x => String(x).slice(0, 40)) : undefined, pos: b.pos != null ? +b.pos || 0 : undefined })]]);
       return J({ ok: true, points: pts, others: n, same, total: +res[2], answered: answered + 1, skips: +skips || 0 });
     }
     if (b.op === 'reg') {      // ник уникален; тот же ник + то же имя — вход с другого устройства
