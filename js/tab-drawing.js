@@ -699,15 +699,95 @@
       if (weak.length) { prog('Доискиваю цветные значки…'); try { const add = (await chromaFind(eAll, weak)).filter(d => !found.some(o => near(o, d)));
         // принимаем по позиции, только если обычный поиск явно провалился: новых много (≥10) и не меньше, чем уже найдено (иначе это шум на хорошем листе)
         const nNew = {}, nOld = {}; add.forEach(d => { nNew[d.ti] = (nNew[d.ti] || 0) + 1; }); found.forEach(d => { nOld[d.ti] = (nOld[d.ti] || 0) + 1; });
-        add.filter(d => nNew[d.ti] >= Math.max(10, nOld[d.ti] || 0)).forEach(d => { if (!found.some(o => near(o, d))) found.push(d); }); } catch (e) { console.warn(e); } } }
+        add.filter(d => d._sq || nNew[d.ti] >= Math.max(10, nOld[d.ti] || 0)).forEach(d => { if (!found.some(o => near(o, d))) found.push(d); }); } catch (e) { console.warn(e); } } }
     found = found.filter(d => !(st.exclude || []).some(e => d.x + d.w / 2 > e.x0 && d.x + d.w / 2 < e.x1 && d.y + d.h / 2 > e.y0 && d.y + d.h / 2 < e.y1)).filter(d => !st.samples.some(s => d.x < s.bb.x + s.bb.w && d.x + d.w > s.bb.x && d.y < s.bb.y + s.bb.h && d.y + d.h > s.bb.y));
+    if (st.mode === 'eui' && !SYM.cfg.noFragMerge) found = mergeFrags(found);
     found = dropLearned(dropText(found));
+    if (st.mode === 'eui' && !append && !SYM.cfg.noColorSq) try { found.push(...colorSquares(found).filter(d => !(st.exclude || []).some(e => d.x + d.w / 2 > e.x0 && d.x + d.w / 2 < e.x1 && d.y + d.h / 2 > e.y0 && d.y + d.h / 2 < e.y1) && !st.samples.some(s => d.x < s.bb.x + s.bb.w && d.x + d.w > s.bb.x && d.y < s.bb.y + s.bb.h && d.y + d.h > s.bb.y))); } catch (e) { console.warn(e); }
     if (!append) { st.dets = st.dets.filter(d => (d.vec && st.samples[d.ti] && st.samples[d.ti].vec) || d.mark).concat(found.filter(d => !st.samples[d.ti] || !st.samples[d.ti].vec)); st.rejected = []; }
     else { // добавить только новое: не там, где уже есть значок, и не там, где значок удалён вручную
       found = found.filter(d => !st.dets.some(o => near(o, d)) && !(st.rejected || []).some(o => near(o, d)));
       if (found.length > Math.max(150, st.dets.length * 1.5)) throw new Error(`по новому образцу нашлось ${found.length} совпадений — он похож на линии плана, а не на значок. Уберите этот образец (✕ у миниатюры) и обведите значок плотнее, без соседних линий`);
       found.forEach(d => { d.added = true; }); st.dets.push(...found); }
     assignRooms(); return found.length;
+  }
+  /** Цветной модуль, разрезанный чёрной линией внутри (перегородка двухклавишного, диагональ домофона), находился кусками по 6–12 px —
+   *  куски одной позиции в пределах одного модуля склеиваются в один значок; затем одна/две клавиши — по перегородке (проходной ↔ двухклавишный проходной и т. п.). */
+  function mergeFrags(list) {
+    const S = (st.symSize && st.symSize[0]) || 0; if (!S) return list;
+    const small = d => Math.max(d.w, d.h) < S * 0.7, out = list.filter(d => !small(d)), used = new Set(), sm = list.filter(small);
+    for (const d of sm) { if (used.has(d)) continue; const grp = sm.filter(o => !used.has(o) && st.samples[o.ti] && st.samples[d.ti] && (o.ti === d.ti || st.samples[o.ti].color === st.samples[d.ti].color) && Math.hypot(o.x + o.w / 2 - d.x - d.w / 2, o.y + o.h / 2 - d.y - d.h / 2) < S * 0.85);
+      grp.forEach(o => used.add(o)); const x0 = Math.min(...grp.map(o => o.x)), y0 = Math.min(...grp.map(o => o.y)), x1 = Math.max(...grp.map(o => o.x + o.w)), y1 = Math.max(...grp.map(o => o.y + o.h)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const m = Object.assign({}, d, { x: Math.round(cx - S / 2), y: Math.round(cy - S / 2), w: S, h: S, c: Math.max(...grp.map(o => o.c || 0)), merged: grp.length });
+      if (!out.some(o => near(o, m))) out.push(m); }
+    // одна / две клавиши: тёмная вертикальная перегородка в середине модуля
+    const W = st.cv.width, rgb = st.rgb, pair = { sw1: 'sw2', sw2: 'sw1', pass1: 'pass2', pass2: 'pass1' }, byVid = v => st.samples.findIndex(s => s.vid === v && s.on);
+    const split = d => { const fx = Math.round(d.x + d.w * 0.25), fy = Math.round(d.y + d.h / 2), fk = (fy * W + fx) * 4, f = [rgb[fk], rgb[fk + 1], rgb[fk + 2]];   // заливка левой клавиши
+      if (Math.max(...f) - Math.min(...f) < 30) return null;   // белый/серый модуль — перегородку от фона не отличить, не судим
+      const x0 = Math.round(d.x + d.w * 0.38), x1 = Math.round(d.x + d.w * 0.62), y0 = Math.round(d.y + d.h * 0.25), y1 = Math.round(d.y + d.h * 0.75); let best = 0;
+      for (let x = x0; x <= x1; x++) { let dk = 0, n = 0; for (let y = y0; y <= y1; y++) { const k = (y * W + x) * 4; if (Math.abs(rgb[k] - f[0]) + Math.abs(rgb[k + 1] - f[1]) + Math.abs(rgb[k + 2] - f[2]) > 90) dk++; n++; } best = Math.max(best, n ? dk / n : 0); } return best >= 0.75; };
+    const smod = j => { const s = st.samples[j], m = s && s.bb && SYM.moduleOf && SYM.moduleOf(st.ink, s.bb); if (!m) return null; const b = Math.max(1, Math.round((m.x1 - m.x0) * 0.1)); return { x: m.x0 + b, y: m.y0 + b, w: m.x1 - m.x0 + 1 - 2 * b, h: m.y1 - m.y0 + 1 - 2 * b }; };
+    const calib = {}, okPair = (a, b) => { const k = a + '|' + b; if (calib[k] == null) { const ma = smod(a), mb = smod(b); calib[k] = !!(ma && mb && split(ma) !== split(mb) && split(ma) === /2$/.test(st.samples[a].vid) && split(mb) === /2$/.test(st.samples[b].vid)); } return calib[k]; };   // перегородку видно у образцов легенды — иначе не переклассифицируем
+    for (const d of out) { const s0 = st.samples[d.ti], v = s0 && s0.vid; if (!pair[v] || !rgb) continue; const two = split(d); if (two == null) continue; const want = two ? (v.endsWith('2') ? v : pair[v]) : (v.endsWith('1') ? v : pair[v]), j = want !== v ? byVid(want) : -1; if (j >= 0 && j !== d.ti && okPair(d.ti, j)) { d.ti = j; d.reKeys = 1; } }
+    return out;
+  }
+  /** Цветные модули ЭУИ по точному цвету заливки образца: пятно этого цвета размером с квадрат образца (0.75–1.35), почти квадратное, заливка рамки ≥55 %.
+   *  Ловит модули, которые шаблон пропустил из-за наложенных линий/подписей. Цвет, общий для нескольких образцов (1- и 2-клавишный), — только целые квадраты и только к образцу без перегородки. */
+  function colorSquares(found) {
+    const W = st.cv.width, H = st.cv.height, rgb = st.rgb = st.rgb || SYM.rgbOf(st.cv), out = [], R = st.region;
+    const fillOf = bb => { const cnt = new Map(); for (let y = Math.round(bb.y + bb.h * 0.2); y < bb.y + bb.h * 0.8; y++) for (let x = Math.round(bb.x + bb.w * 0.2); x < bb.x + bb.w * 0.8; x++) { const k = (y * W + x) * 4, r = rgb[k], g = rgb[k + 1], b = rgb[k + 2]; if (Math.max(r, g, b) - Math.min(r, g, b) < 30) continue; const key = (r >> 3) + ',' + (g >> 3) + ',' + (b >> 3); cnt.set(key, (cnt.get(key) || 0) + 1); }
+      let best = null, bn = 0; cnt.forEach((n, k) => { if (n > bn) { bn = n; best = k; } }); return best && bn > 30 ? best.split(',').map(v => v * 8 + 4) : null; };
+    const comps = (c, bb) => { const m = new Uint8Array(W * H), x0 = bb ? bb.x : 0, y0 = bb ? bb.y : 0, x1 = bb ? bb.x + bb.w : W, y1 = bb ? bb.y + bb.h : H;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const k = (y * W + x) * 4; if (Math.abs(rgb[k] - c[0]) + Math.abs(rgb[k + 1] - c[1]) + Math.abs(rgb[k + 2] - c[2]) < 27) m[y * W + x] = 1; }
+      const res = [], q = []; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const p0 = y * W + x; if (m[p0] !== 1) continue; let n = 0, ax = x, ay = y, bx = x, by = y; q.length = 0; q.push(p0); m[p0] = 2;
+        while (q.length) { const p = q.pop(), px = p % W, py = (p - px) / W; n++; if (px < ax) ax = px; if (px > bx) bx = px; if (py < ay) ay = py; if (py > by) by = py;
+          if (px > x0 && m[p - 1] === 1) { m[p - 1] = 2; q.push(p - 1); } if (px < x1 - 1 && m[p + 1] === 1) { m[p + 1] = 2; q.push(p + 1); } if (py > y0 && m[p - W] === 1) { m[p - W] = 2; q.push(p - W); } if (py < y1 - 1 && m[p + W] === 1) { m[p + W] = 2; q.push(p + W); } }
+        res.push({ x: ax, y: ay, w: bx - ax + 1, h: by - ay + 1, n }); } return res; };
+    const ring = k => { let a = 0, n = 0;
+      for (let x = k.x; x < k.x + k.w; x += 2) for (const y of [k.y - 1, k.y + k.h]) { let dk = false; for (let e = 0; e < 2; e++) { const Y = y + (y < k.y ? -e : e); if (Y < 0 || Y >= H) continue; const q = (Y * W + x) * 4; if (rgb[q] + rgb[q + 1] + rgb[q + 2] < 200) dk = true; } a += dk; n++; }
+      for (let y = k.y; y < k.y + k.h; y += 2) for (const x of [k.x - 1, k.x + k.w]) { let dk = false; for (let e = 0; e < 2; e++) { const X = x + (x < k.x ? -e : e); if (X < 0 || X >= W) continue; const q = (y * W + X) * 4; if (rgb[q] + rgb[q + 1] + rgb[q + 2] < 200) dk = true; } a += dk; n++; }
+      return n ? a / n : 0; };
+    const S = st.samples.map((s, i) => { if (!s.on || s.kind !== 'eui' || s.mark || s.vec || !s.bb) return null; const c = fillOf(s.bb); if (!c) return null; const own = comps(c, s.bb).sort((a, b) => b.n - a.n)[0]; return own && own.w >= 8 ? { i, c, sz: Math.max(own.w, own.h), fr: own.n / (own.w * own.h) } : null; }).filter(Boolean);
+    const groups = []; S.forEach(o => { let g = groups.find(q => Math.abs(q.c[0] - o.c[0]) + Math.abs(q.c[1] - o.c[1]) + Math.abs(q.c[2] - o.c[2]) < 45); if (!g) groups.push(g = { c: o.c, list: [] }); g.list.push(o); });
+    for (const g of groups) { let list = g.list; if (list.length > 1) { const whole = list.filter(o => /1$/.test(st.samples[o.i].vid || '') || !/\d$/.test(st.samples[o.i].vid || '')); if (whole.length !== 1) continue; list = whole; }
+      const o = list[0], all = comps(g.c, null);
+      for (const k of all) { const m = Math.max(k.w, k.h); if (m < o.sz * 0.75 || m > o.sz * 1.35 || m > Math.min(k.w, k.h) * 1.3 || k.n < k.w * k.h * Math.max(0.3, o.fr - 0.15)) continue;
+        if (R && (k.x < R.x0 || k.y < R.y0 || k.x + k.w > R.x1 || k.y + k.h > R.y1)) continue;
+        if (ring(k) < 0.6) continue;   // у модуля — чёрная обводка вокруг заливки (штриховка стен, заливки помещений — без неё)
+        const d = { x: k.x, y: k.y, w: k.w, h: k.h, ti: o.i, c: 0.9, grp: 'color', mod: 1 }; if (!found.some(q => near(q, d)) && !out.some(q => near(q, d))) out.push(d); } }
+    // белые модули (заглушка «×» и т. п.), которых основной поиск не нашёл вовсе: заливки нет — рисунок модуля корреляцией по серому (½ масштаба, затем полный)
+    if (!SYM.cfg.noWhiteMod) for (const [i, s] of st.samples.entries()) { if (found.some(d => d.ti === i) || !s.on || s.kind !== 'eui' || s.mark || s.vec || !s.bb || s.bb.w < 30 || fillOf(s.bb)) continue;
+      const m0 = SYM.moduleOf && SYM.moduleOf(st.ink, s.bb); if (!m0) continue; const ins = Math.max(1, Math.round((m0.x1 - m0.x0) * 0.08)), m = { x0: m0.x0 + ins, y0: m0.y0 + ins, x1: m0.x1 - ins, y1: m0.y1 - ins };
+      /* без внешнего края: на плане модули стоят в общих рамках */ const tw = m.x1 - m.x0 + 1, th = m.y1 - m.y0 + 1; if (tw < 12 || th < 12 || Math.max(tw, th) > Math.min(tw, th) * 1.25) continue;
+      const wm = whiteMod(rgb, W, H, m, R); if (wm.length > 60) continue;   // слишком много — рисунок совпал с линиями плана
+      for (const d of wm) { const q = { x: d.x, y: d.y, w: tw, h: th, ti: i, c: d.c, grp: 'white', mod: 1 }; if (!found.some(o => near(o, q)) && !out.some(o => near(o, q))) out.push(q); } }
+    st._colorSq = out.map(d => [d.ti, d.x, d.y, d.grp, +(d.c || 0).toFixed(2)]); return out;
+  }
+  /** Корреляция рисунка белого модуля по серому: ½ масштаба ≥0.8 → проверка в полном ≥0.85; максимумы не ближе размера модуля. */
+  function whiteMod(rgb, W, H, m, R) {
+    const gray = (x, y) => { const k = (y * W + x) * 4; return 0.3 * rgb[k] + 0.59 * rgb[k + 1] + 0.11 * rgb[k + 2]; };
+    const w2 = W >> 1, h2 = H >> 1, g2 = new Float32Array(w2 * h2); for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) g2[y * w2 + x] = (gray(2 * x, 2 * y) + gray(2 * x + 1, 2 * y) + gray(2 * x, 2 * y + 1) + gray(2 * x + 1, 2 * y + 1)) / 4;
+    const tpl = (get, x0, y0, w, h) => { const t = new Float32Array(w * h); let mu = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { t[y * w + x] = get(x0 + x, y0 + y); mu += t[y * w + x]; } mu /= w * h; let q = 0; for (let k = 0; k < t.length; k++) { t[k] -= mu; q += t[k] * t[k]; } return { t, q: Math.sqrt(q), w, h }; };
+    const ncc = (get, T, X, Y) => { let a = 0, b = 0, c = 0; const n = T.w * T.h; for (let y = 0; y < T.h; y++) for (let x = 0; x < T.w; x++) { const v = get(X + x, Y + y); a += v; b += v * v; c += v * T.t[y * T.w + x]; } const sd = Math.sqrt(Math.max(1e-6, b - a * a / n)); return T.q > 1e-3 ? c / (sd * T.q) : 0; };
+    const tw = m.x1 - m.x0 + 1, th = m.y1 - m.y0 + 1, T1 = tpl(gray, m.x0, m.y0, tw, th), T2 = tpl((x, y) => g2[y * w2 + x], m.x0 >> 1, m.y0 >> 1, tw >> 1, th >> 1), g2get = (x, y) => g2[y * w2 + x];
+    const X0 = R ? Math.max(0, R.x0 >> 1) : 0, Y0 = R ? Math.max(0, R.y0 >> 1) : 0, X1 = (R ? Math.min(w2, R.x1 >> 1) : w2) - T2.w, Y1 = (R ? Math.min(h2, R.y1 >> 1) : h2) - T2.h, cand = [];
+    for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) { if (g2[(y + (T2.h >> 1)) * w2 + x + (T2.w >> 1)] > 250 && g2[y * w2 + x] > 250) continue; const c = ncc(g2get, T2, x, y); if (c >= 0.8) cand.push({ x: 2 * x, y: 2 * y, c }); }
+    cand.sort((a, b) => b.c - a.c); const out = [];
+    for (const c of cand) { if (out.some(o => Math.abs(o.x - c.x) < tw && Math.abs(o.y - c.y) < th)) continue; let best = null;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = c.x + dx, Y = c.y + dy; if (X < 0 || Y < 0 || X + tw >= W || Y + th >= H) continue; const v = ncc(gray, T1, X, Y); if (!best || v > best.c) best = { x: X, y: Y, c: v }; }
+      if (best && best.c >= 0.85 && !out.some(o => Math.abs(o.x - best.x) < tw && Math.abs(o.y - best.y) < th)) out.push(best); }
+    return out.slice(0, 300);
+  }
+  /** Сплошные квадраты маски: связные пятна размером с образец (0.6–1.6), почти квадратные и залитые ≥85 %. */
+  function solidSquares(m, W, H, t, ti) {
+    const seen = new Uint8Array(W * H), out = [], R = st.region, sz = Math.sqrt(t.g.reduce((a, v) => a + v, 0)) || Math.max(t.w, t.h), q = new Int32Array(W * H);
+    for (let p0 = 0; p0 < W * H; p0++) { if (!m[p0] || seen[p0]) continue; let h = 0, e = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; q[e++] = p0; seen[p0] = 1;
+      while (h < e) { const p = q[h++], x = p % W, y = (p - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const n of [p - 1, p + 1, p - W, p + W]) if (n >= 0 && n < W * H && m[n] && !seen[n] && Math.abs((n % W) - x) <= 1) { seen[n] = 1; q[e++] = n; } }
+      const w = x1 - x0 + 1, hh = y1 - y0 + 1; if (Math.max(w, hh) < sz * 0.6 || Math.max(w, hh) > sz * 1.6 || Math.max(w, hh) > Math.min(w, hh) * 1.3 || e < w * hh * 0.85) continue;
+      if (R && (x0 < R.x0 || y0 < R.y0 || x1 > R.x1 || y1 > R.y1)) continue;
+      out.push({ x: x0, y: y0, w, h: hh, c: 1, ti: 0 }); }
+    return out;
   }
   /** Поиск по маске оттенка: пиксель «того же цвета», если оттенок близок и есть хоть какая-то насыщенность (сглаженные тонкие линии бледнее). */
   async function chromaFind(eAll, weak) {
@@ -721,9 +801,13 @@
       const tpl = [], who = []; g.list.forEach(it => { const b = it.o.gbb || it.gc.bb; let t = mask(b.x, b.y, b.w, b.h); for (let r = 0; r < 4; r++) { tpl.push(t); who.push(it.o.i); t = rot(t); } });
       // масштаб значков плана — перебором: при каком масштабе слабые образцы находятся чаще всего (уверенно)
       const keep = SYM.scales, wt = [], ww = []; tpl.forEach((t, i) => { wt.push(t); ww.push(i); });   /* все образцы цвета: рисунок образца может не совпадать, а квадрат значка — совпадает */
-      let k = 1, kb = -1; try { for (let sc = 0.55; sc <= 1.21; sc += 0.05) { SYM.scales = [sc]; const f0 = await SYM.find(mi, wt, 0.55, st.region, () => {}); const n = f0.filter(d => d.c >= 0.58).length; if (n > kb) { kb = n; k = sc; } prog(`Доискиваю цветные значки: масштаб ${sc.toFixed(2)}…`); } } finally { SYM.scales = keep; }
+      const cen = t => { let a = 0, n = 0; for (let y = Math.round(t.h * 0.3); y < t.h * 0.7; y++) for (let x = Math.round(t.w * 0.3); x < t.w * 0.7; x++) { a += t.g[y * t.w + x]; n++; } return n ? a / n : 0; }, allFull = tpl.every(t => cen(t) >= 0.9);
+      const cornersM = d => { let a = 0, n = 0; for (const [fx, fy] of [[0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]]) { const X = Math.round(d.x + d.w * fx), Y = Math.round(d.y + d.h * fy); if (X >= 0 && Y >= 0 && X < W && Y < H) { a += mi.g[Y * W + X]; n++; } } return n ? a / n : 0; };
+      // у залитого квадрата (мастер) масштаб подбираем только по кандидатам с залитыми углами: мелкие круглые точки «эл. вывода» того же цвета его не уводят
+      let k = 1, kb = -1; try { for (let sc = 0.55; sc <= 1.21; sc += 0.05) { SYM.scales = [sc]; const f0 = await SYM.find(mi, wt, 0.55, st.region, () => {}); const n = f0.filter(d => d.c >= 0.58 && (!allFull || SYM.cfg.noChromaSquare || cornersM(d) >= 0.5)).length; if (n > kb) { kb = n; k = sc; } prog(`Доискиваю цветные значки: масштаб ${sc.toFixed(2)}…`); } } finally { SYM.scales = keep; }
       SYM.scales = [k * 0.95, k, k * 1.05]; (st._chromaK = st._chromaK || []).push([+k.toFixed(2), kb, g.list.map(it => it.o.i).join(",")]);
       let f; try { f = await SYM.find(mi, tpl, 0.55, st.region, p => prog(`Доискиваю цветные значки… ${Math.round(p * 100)}%`)); } finally { SYM.scales = keep; }
+      if (allFull && !SYM.cfg.noChromaSquare) f = solidSquares(mi.g, W, H, tpl[0], who[0]);   // залитый квадрат одного цвета — ищем пятна нужного размера, без шаблона (у сплошного шаблона нет рисунка для сравнения)
       // вид — по плотности маски в середине и в целом (кольцо розетки — пусто в центре; залитый квадрат, заглушка — плотно), ближайший образец этого цвета
       const feat = (m, x0, y0, w, h) => { let a = 0, n = 0, ca = 0, cn = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const X = x0 + x, Y = y0 + y; if (X < 0 || Y < 0 || X >= m.w || Y >= m.h) continue; const v = m.g[Y * m.w + X]; a += v; n++; if (x > w * 0.25 && x < w * 0.75 && y > h * 0.25 && y < h * 0.75) { ca += v; cn++; } } return [n ? a / n : 0, cn ? ca / cn : 0]; };
       const tf = []; for (let i = 0; i < tpl.length; i += 4) tf.push({ i: who[i], f: feat(tpl[i], 0, 0, tpl[i].w, tpl[i].h) });
@@ -733,7 +817,11 @@
       (st._chromaDbg = st._chromaDbg || []).push({ tf: tf.map(t => [t.i, t.f.map(v => +v.toFixed(2))]), d: f.slice(0, 60).map(d => [d.ti, d._f, d.w, Math.round(d.x), Math.round(d.y)]) });
       const byS = {}; f.forEach(d => { byS[d.ti] = (byS[d.ti] || 0) + 1; });
       const onText = d => { const cx = d.x + d.w / 2, cy = d.y + d.h / 2; return st.items.some(t => !/^\s*$/.test(t.s) && cx >= t.x - 1 && cx <= t.x + t.w + 1 && cy >= t.y - t.h && cy <= t.y + 1); };   // цветные размеры («300», «305») — не значки
-      f.filter(d => wset.has(d.ti) && byS[d.ti] <= 250 && !onText(d)).forEach(d => { d.grp = 'chroma'; d.r = 0; out.push(d); }); }
+      // залитый квадрат (мастер-выключатель): у кандидата залиты и углы (круглые точки «эл. вывода» — нет), и цвет середины близок к образцу (розовый РТП ≠ красный)
+      const gcOf = i => (items.find(it => it.o.i === i) || {}).gc, mean = d => { let r = 0, gg = 0, b = 0, n = 0; for (let y = Math.round(d.y + d.h * 0.3); y < d.y + d.h * 0.7; y++) for (let x = Math.round(d.x + d.w * 0.3); x < d.x + d.w * 0.7; x++) { const k = (y * W + x) * 4; r += rgb[k]; gg += rgb[k + 1]; b += rgb[k + 2]; n++; } return n ? [r / n, gg / n, b / n] : [0, 0, 0]; };
+      const corners = d => { let a = 0, n = 0; for (const [fx, fy] of [[0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = Math.round(d.x + d.w * fx) + dx, Y = Math.round(d.y + d.h * fy) + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) { a += mi.g[Y * W + X]; n++; } } return n ? a / n : 0; };
+      const okFill = d => { const t = tf.find(q => q.i === d.ti); if (!t || t.f[1] < 0.9 || SYM.cfg.noChromaSquare) return true; const gc = gcOf(d.ti), m = mean(d); const ok = corners(d) >= 0.45 && (!gc || (u => Math.hypot(m[0] - gc.c[0] * u, m[1] - gc.c[1] * u, m[2] - gc.c[2] * u))(Math.max(...gc.c) <= 1 ? 255 : 1) < 90); if (ok) d._sq = 1; return ok; };
+      f.filter(d => wset.has(d.ti) && byS[d.ti] <= 250 && !onText(d) && okFill(d)).forEach(d => { d.grp = 'chroma'; d.r = 0; out.push(d); }); }
     st._chroma = out.length; return out;
   }
   /** Найти по маркам (текст) — точно и мгновенно. */
