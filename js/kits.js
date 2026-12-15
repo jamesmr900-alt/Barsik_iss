@@ -41,7 +41,7 @@
      Ширина ленты ≤ ширины монтажной площадки профиля (mw из прайса Ledstrip, «Максимальная ширина светодиодной ленты»).
      Расстояние «светодиод → рассеиватель» ≥ шага светодиодов (1000 / светодиодов на метр), иначе видны точки.
      Глубина «площадка → паз рассеивателя»: PROFILE_DEPTH (если известна) или оценка по высоте профиля (h − 1,5 мм). */
-  const PROFILE_DEPTH = {};   // артикул профиля → мм от монтажной площадки до паза рассеивателя (уточнённые данные)
+  const PROFILE_DEPTH = { '636025': 8, '636026': 8 };   // артикул профиля → мм от монтажной площадки до паза рассеивателя (уточнённые данные заказчика)
   function stripPitch(x) {
     if (!x) return null;
     const cob = /COB|CSP/i.test((x.ledt || '') + ' ' + nameOf(x));
@@ -148,6 +148,8 @@
   /** Подсветка лентой.
       o: {segments:[{name,len}], volt, mode:'mono'|'MIX'|'RGB'|'RGBW', cct, wpm, ip, tier, profile, profileColor, control:'none'|'RF'|'Wi-Fi'|'Zigbee'|'DALI'|'TRIAC', room} */
   function lentaCalc(o) {
+    // правило заказчика: точки за рассеивателем недопустимы, только где профиль видно глазом; при отражённом свете (ступени, карниз, парящий потолок, плинтус) — не критично
+    const reflected = /ступен|закарниз|парящ|плинтус/i.test(o.purpose || '');
     const tier = o.tier || 'средний', warn = [], rows = [], room = o.room || '';
     const segs = (o.segments || []).filter(s => +s.len > 0).map(s => ({ name: s.name || '', len: +s.len }));
     if (!segs.length) return { error: 'Укажите длины участков подсветки' };
@@ -228,13 +230,13 @@
       if (!o.profileA) {
         const byCol = pc.filter(x => colorOk(x, o.profileColor)); if (byCol.length) pc = byCol; else if (o.profileColor && pc.length) warn.push(`Профиля цвета «${o.profileColor}» нет — взят другой цвет.`);
         if (strip.wd) { const w = pc.filter(x => profileFit(x, strip).fits); if (w.length) pc = w; else if (pc.length) warn.push(`Профиля этого типа под ленту шириной ${strip.wd} мм нет — проверьте ширину монтажной площадки.`); }
-        { const smooth = pc.filter(x => !profileFit(x, strip).dots); if (smooth.length) pc = smooth; }   // без «точек», если есть такой профиль
+        if (!reflected) { const smooth = pc.filter(x => !profileFit(x, strip).dots); if (smooth.length) pc = smooth; }   // без «точек», если есть такой профиль (только там, где профиль на виду)
         { const hot = pc.filter(x => !(PDB[x.a] && PDB[x.a].heat) || PDB[x.a].heat >= (strip.w || 0)); if (hot.length) pc = hot; }   // профиль рассеивает мощность ленты
       }
       prof = (!o.profileA && /натяж/.test(o.ceiling || '') && pc.find(x => x.a === PREF_STRETCH)) || pickTier(pc, tier);   // в натяжной — ALM014S-2M (правило заказчика), если подходит
       if (!prof) warn.push('Профиль такого типа не найден.');
       if (prof) { const f = profileFit(prof, strip); if (!f.fits) warn.push(`Лента ${f.strip_width} мм шире монтажной площадки профиля ${prof.a} (${f.platform_width} мм).`);
-        if (f.dots) warn.push(`Зернистость: ${f.text}. Решение — профиль глубже, лента COB или с большей плотностью светодиодов, опаловый рассеиватель.`);
+        if (f.dots && !reflected) warn.push(`Зернистость: ${f.text}. Решение — профиль глубже, лента COB или с большей плотностью светодиодов, опаловый рассеиватель.`);
         const rec = PDB[prof.a]; if (rec && rec.heat && strip.w > rec.heat) warn.push(`Лента ${strip.w} Вт/м мощнее, чем рассеивает профиль ${prof.a} (${rec.heat} Вт/м).`); }
       if (prof) rows.push(...profileRows(prof, segs, o, warn));
     }
