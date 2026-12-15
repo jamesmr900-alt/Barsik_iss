@@ -52,7 +52,7 @@
     <div class="drw-grid" style="display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px">
       <div class="drw-pane2" style="position:relative" hidden><canvas id="dCv2" style="width:100%;height:68vh;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:grab;touch-action:none"></canvas><div class="mute" id="dCv2T" style="position:absolute;left:8px;top:6px;background:rgba(255,255,255,.9);padding:2px 6px;border-radius:6px;font-size:12px"></div></div>
       <div style="position:relative" class="drw-main"><canvas id="dCv" style="width:100%;height:68vh;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:grab;touch-action:none"></canvas>
-        <div id="dProg" class="mute" style="position:absolute;left:10px;bottom:8px;background:rgba(255,255,255,.9);padding:3px 8px;border-radius:6px" hidden></div></div>
+        <div id="dProg" class="drw-prog" hidden></div></div>
       <div class="drw-side" style="max-height:68vh;overflow:auto">
         <b>Образцы значков</b><div id="dSamples" class="mute" style="font-size:13px">—</div>
         <b style="display:block;margin-top:10px">Помещения</b>
