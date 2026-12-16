@@ -638,7 +638,7 @@
       const dim = nd.dim || nd.cct || nd.rgb;
       if (s.kind === 'strip_nc') {
         if (m === 'WIFI') { (wifiSw[room.id] = wifiSw[room.id] || []).push({ name: zone.name, load: zone.load, neutral: s.neutral }); zone.items.push(generic('Канал Wi-Fi-выключателя', 'По сети 230 В перед блоком питания. Устройство подобрано для помещения целиком.')); }
-        else if (m === 'ZIGBEE') zone.items.push(generic('ZigBee-выключатель', 'По сети 230 В перед блоком питания. В ассортименте Maytoni нет — подбирается совместимый с хабом.'));
+        else if (m === 'ZIGBEE') { (wifiSw[room.id] = wifiSw[room.id] || []).push({ name: zone.name, load: zone.load, neutral: s.neutral }); zone.items.push(generic('Канал Wi-Fi-выключателя', 'По сети 230 В перед блоком питания. Устройство подобрано для помещения целиком — см. «Управление в помещении».')); zone.notes.push('ZigBee-выключателя и ZigBee-диммера для такой нагрузки в ассортименте Maytoni нет — ставим Wi-Fi-устройство Maytoni: оно работает в том же приложении Maytoni Smart / Tuya, что и ZigBee-хаб (сцены и расписания общие).'); }
         else if (m === 'DALI') { relayZones.push({ name: zone.name, load: zone.load }); zone.items.push(generic('Канал релейного модуля DALI', 'По сети 230 В перед блоком питания.')); dali.zones.push({ id: zone.id, roomId: room.id, name: zone.name, addr: 0 }); }
         else zone.items.push(generic('Обычный настенный выключатель', 'Перед блоком питания.'));
         push(zone.items, psu(s));
@@ -657,7 +657,7 @@
           zone.notes.push('Bluetooth Mesh: управление со смартфона (приложение) и пультом серии; контроллер между блоком 48 В и линией — яркость ШИМ, оттенок белого направлением тока.'); }
         else if (m === 'WIFI') { (wifiSw[room.id] = wifiSw[room.id] || []).push({ name: zone.name, load: zone.load, neutral: s.neutral }); zone.items.push(generic('Канал Wi-Fi-выключателя', 'По сети 230 В перед блоком питания.')); push(zone.items, psu(s)); }
         else if (m === 'DALI') { relayZones.push({ name: zone.name, load: zone.load }); zone.items.push(generic('Канал релейного модуля DALI', 'По сети 230 В перед блоком питания.')); dali.zones.push({ id: zone.id, roomId: room.id, name: zone.name, addr: 0 }); push(zone.items, psu(s)); }
-        else if (m === 'ZIGBEE') { zone.items.push(generic('ZigBee-выключатель', 'По сети 230 В перед блоком питания.')); push(zone.items, psu(s)); }
+        else if (m === 'ZIGBEE') { (wifiSw[room.id] = wifiSw[room.id] || []).push({ name: zone.name, load: zone.load, neutral: s.neutral }); zone.items.push(generic('Канал Wi-Fi-выключателя', 'По сети 230 В перед блоком питания 48 В.')); zone.notes.push('ZigBee-выключателя и ZigBee-диммера для такой нагрузки в ассортименте Maytoni нет — ставим Wi-Fi-устройство Maytoni: оно работает в том же приложении Maytoni Smart / Tuya, что и ZigBee-хаб (сцены и расписания общие).'); push(zone.items, psu(s)); }
         else { zone.items.push(generic('Обычный настенный выключатель', 'Перед блоком питания 48 В.')); push(zone.items, psu(s)); }
         continue;
       }
@@ -702,7 +702,8 @@
         } else { zone.items.push(item('Контроллер Wi-Fi', byCV(KIT.wifiCV, s))); push(zone.items, psu(s)); }
       }
       if (m === 'ZIGBEE') {
-        if (k.v230) zone.items.push(generic(dim ? 'ZigBee-диммер с фазовым управлением' : 'ZigBee-выключатель', 'В ассортименте Maytoni нет — подбирается совместимый с хабом.'));
+        if (k.v230) { if (dim) (wifiDim[room.id] = wifiDim[room.id] || []).push({ name: zone.name, load: zone.load }); else (wifiSw[room.id] = wifiSw[room.id] || []).push({ name: zone.name, load: zone.load, neutral: s.neutral });
+          zone.items.push(generic(dim ? 'Канал Wi-Fi-диммера' : 'Канал Wi-Fi-выключателя', 'Устройство подобрано для помещения целиком — см. «Управление в помещении».')); zone.notes.push('ZigBee-выключателя и ZigBee-диммера для такой нагрузки в ассортименте Maytoni нет — ставим Wi-Fi-устройство Maytoni: оно работает в том же приложении Maytoni Smart / Tuya, что и ZigBee-хаб (сцены и расписания общие).'); }
         else if (s.kind === 'led_repl') zone.items.push(item('Драйвер ZigBee — заменяет штатный', pickDriver(KIT.zigDriver, s)));
         else if (s.kind === 'track48') { zone.items.push(maytoniSystem('Магнитная трековая система Exility ZigBee 48 В')); pushAnalog(zone, s, 'ZIGBEE'); }
         else { zone.items.push(item('Контроллер ZigBee', byCV(KIT.zigCV, s))); push(zone.items, psu(s)); }
