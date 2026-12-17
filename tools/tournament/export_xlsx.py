@@ -111,7 +111,15 @@ ws = wb.create_sheet('Образцы')
 cnt = collections.Counter(); ch = collections.defaultdict(collections.Counter)
 for (d, ref), L in by_ref.items():
     for e in L: cnt[ref] += 1; ch[ref][e.get('choice')] += 1
-sheet(ws, ['Образец (код)', 'Образец', 'Сайт', 'Ответов', 'Самый частый выбор', 'Сколько раз', 'Все выборы'],
-      [[r, names.get(r, {}).get('name', ''), names.get(r, {}).get('site', ''), cnt[r], ch[r].most_common(1)[0][0], ch[r].most_common(1)[0][1], ', '.join(f'{a} ×{k}' for a, k in ch[r].most_common())] for r in sorted(cnt, key=lambda r: -cnt[r])],
-      [30, 45, 18, 9, 20, 10, 60])
+sheet(ws, ['Образец (код)', 'Образец', 'Сайт', 'Ссылка на товар', 'Фото', 'Ответов', 'Самый частый выбор', 'Сколько раз', 'Все выборы'],
+      [[r, names.get(r, {}).get('name', ''), names.get(r, {}).get('site', ''), names.get(r, {}).get('url', ''), names.get(r, {}).get('img', ''), cnt[r], ch[r].most_common(1)[0][0], ch[r].most_common(1)[0][1], ', '.join(f'{a} ×{k}' for a, k in ch[r].most_common())] for r in sorted(cnt, key=lambda r: -cnt[r])],
+      [30, 45, 18, 30, 16, 9, 20, 10, 60])
+# ссылки кликабельные: «Ссылка на товар» и «Фото» здесь, «Ссылка» — в «Ответах»
+def links(sh, col, text=None):
+    for (c,) in sh.iter_rows(min_row=2, min_col=col, max_col=col):
+        if isinstance(c.value, str) and c.value.startswith('http'):
+            c.hyperlink = c.value; c.font = Font(color='1F5FBF', underline='single')
+            if text: c.value = text
+links(ws, 4, 'открыть'); links(ws, 5, 'фото'); links(wb['Ответы'], 8, 'открыть')
+ws.freeze_panes = 'B2'; ws.auto_filter.ref = ws.dimensions
 wb.save(out); print('ok', out, 'действий', len(rows), 'игроков', len(st))
