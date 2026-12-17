@@ -228,7 +228,7 @@
       if (methods.length === 1 && SYSTEM.includes(methods[0])) o.cons.push(methods[0] === 'DALI' ? 'Нужна отдельная линия управления (шина DALI).' : 'Нужен стабильный интернет.');
       if (methods.includes('DALI')) {
         o.pros = ['Настенные панели и сохранённые сцены работают без интернета'];
-        if (ctl.digital) o.pros.push(daliSmart(p, ctl) ? 'Смартфон — мастер-контроллер SMART DALI 721010 (только приложение)' : (ctl.voice ? 'Смартфон и голос' : 'Смартфон') + ' — конвертер Wi-Fi/RF DALI 721005 на каждую группу');
+        if (ctl.digital) o.pros.push(daliSmart(p, ctl) ? 'Смартфон — мастер-контроллер SMART DALI 721010 (только приложение)' : (ctl.voice ? 'Смартфон и голос' : 'Смартфон') + ' — конвертер Wi-Fi/RF DALI 721005 на каждое управляемое помещение');
         if (ctl.digital && p.internet === 'no') o.caveats.push('Для управления DALI со смартфона и голосом нужен интернет.');
       } else if (!methods.some(m => DIGITAL.includes(m))) o.pros = ['Работает без интернета'];
       else o.pros = ['Управление со смартфона' + (methods.includes('ZIGBEE') ? ', голосом, сцены и расписания' : ' и голосом')];
@@ -412,7 +412,7 @@
       else if (p.stage === 'before' && p.bus === 'approved') res.oks.push({ text: 'Линию управления проложат вместе с электрикой', hint: 'Чистовая отделка ещё не сделана.' });
       else res.pendings.push({ text: 'Подтвердите, что линию управления можно проложить', hint: 'DALI нужна отдельная двухпроводная линия (шина). Подбор продолжится, но перед закупкой это нужно проверить.', action: { id: 'bus-approved', label: 'Шину проложим' } });
       if (p.object === 'room' || (p.rooms || []).length === 1) res.warnings.push({ text: 'Для одного помещения DALI обычно избыточен', hint: 'Maytoni рекомендует DALI для квартир, домов и коммерческих объектов. Это рекомендация, а не запрет — продолжить можно.' });
-      if (ctl.digital) res.infos.push(daliSmart(p, ctl) ? { text: 'Смартфон', hint: 'Мастер-контроллер SMART DALI 721010 вместо 721008 — только управление из приложения (без голоса, панелей и датчиков).' } : { text: ctl.voice ? 'Смартфон и голос' : 'Смартфон', hint: 'Мастер-контроллер 721008 + конвертер Wi-Fi/RF DALI 721005 на каждую группу DALI.' });
+      if (ctl.digital) res.infos.push(daliSmart(p, ctl) ? { text: 'Смартфон', hint: 'Мастер-контроллер SMART DALI 721010 вместо 721008 — только управление из приложения (без голоса, панелей и датчиков).' } : { text: ctl.voice ? 'Смартфон и голос' : 'Смартфон', hint: 'Мастер-контроллер 721008 + конвертер Wi-Fi/RF DALI 721005 на каждое управляемое помещение (с блоком 24 В).' });
       if (ctl.remote) res.warnings.push({ text: 'RF-пульт для DALI не предусмотрен', hint: 'Управление DALI — с настенных панелей' + (ctl.digital ? ', смартфона' : '') + '.' });
     }
     if (false && ['TRIAC', 'RF'].includes(proto) && (p.rooms || []).some(r => r.motion)) res.warnings.push({ text: 'Датчики движения', hint: 'Для ' + title + ' включение по движению в этом подборе не предусмотрено — отметки в помещениях не учитываются.' });
@@ -810,9 +810,12 @@
       mNotes.push('До 64 адресов, 16 групп и 16 сцен на мастер-контроллер.');
       project.unshift(item('Мастер-контроллер DALI' + (lines > 1 ? ' — по одному на линию' : ''), { skus: [smart ? '721010' : '721008'], qty: lines, notes: mNotes }));
       if (smart) project.splice(1, 0, item('Блок питания 24 В для мастер-контроллера', { skus: ['821015'], qty: Math.ceil(lines / 4), notes: ['721010 питается 24 В DC от отдельного блока: 30 Вт хватает на 4 мастер-контроллера (по 6 Вт) с запасом.'] }));
-      if (conv) { const nG = Math.max(1, daliInfo.groups || 1), cv = item('Конвертер Wi-Fi / RF – DALI — на каждую группу', { skus: ['721005'], qty: nG, notes: ['Управление ' + (ctl.voice ? 'со смартфона и голосом' : 'со смартфона') + ': один конвертер управляет одной группой DALI. Групп: ' + nG + '. Поддерживает цвет (RGB) и оттенок белого (MIX).'] });
+      if (conv) {   // правило продакта: голос, или панели + смартфон → 721008 + 721005 на каждое управляемое помещение (группу) + самый дешёвый блок 24 В к каждому
+        const nG = Math.max(1, new Set((dali.zones || []).map(z => z.roomId)).size);
+        const cv = item('Конвертер Wi-Fi / RF – DALI — на каждое помещение', { skus: ['721005'], qty: nG, notes: ['Управление ' + (ctl.voice ? 'со смартфона и голосом' : 'со смартфона') + (ctl.wall ? ' вместе с настенными панелями' : '') + ': один конвертер — на каждую управляемую группу (помещение с DALI). Помещений: ' + nG + '. Питание — блок 24 В (в комплекте ниже).'] });
         if (nG > 10) cv.notes.push('Конвертеров больше 10 — рекомендуется заменить на ZigBee–DALI конвертер: большое количество Wi-Fi устройств перегружает роутер.');
-        project.splice(1, 0, cv); }
+        const ps = item('Блок питания 24 В для конвертера 721005', { skus: ['821027'], qty: nG, notes: ['По одному на конвертер: самый маломощный и недорогой блок 24 В (PSL003, 24 Вт).'] });
+        project.splice(1, 0, cv, ps); }
       if (daliInfo.mode === 'repeater' && daliInfo.reps.length) {
         for (const rp of daliInfo.reps) {
           const room = rooms.find(r => r.id === rp.roomId); if (!room) continue;

@@ -62,6 +62,12 @@
   }
   /* ---------- Вопросы для «не знаю протокол» ---------- */
   let ans = {}, rec = null, recWhy = '', cur = null;
+  /** DALI: чем управляют — панели DALI / смартфон / голос (галочки). По умолчанию — из анкеты, без анкеты — только панели. */
+  let dl = null;
+  const dlInit = () => { const h = ans.how || []; dl = { wall: !h.length || h.includes('wall') || h.includes('remote'), phone: h.includes('phone') || h.includes('auto'), voice: h.includes('voice') }; if (!dl.wall && !dl.phone && !dl.voice) dl.wall = true; return dl; };
+  const dlControls = () => { const d = dl || dlInit(), c = ['wall', 'phone', 'voice'].filter(k => d[k]); return c.length ? c : ['wall']; };
+  /** Что даёт выбор: только панели → 721008; только смартфон → 721010; голос или панели + смартфон → 721008 + 721005 на каждое помещение (+ блок 24 В). */
+  const dlText = () => { const d = dl || dlInit(); return d.voice || (d.wall && d.phone) ? '721008 + конвертер 721005 на каждое помещение (с блоком 24 В 821027)' : d.phone ? 'SMART 721010 (+ блок 821015) — только приложение' : '721008 — только настенные панели'; };
   const Q = [
     { id: 'how', multi: true, q: 'Как вы хотите включать и регулировать свет каждый день?', hint: 'Можно выбрать несколько.',
       o: [['wall', 'Выключатель или поворотный диммер на стене'], ['remote', 'Пульт'], ['phone', 'Смартфон'], ['voice', 'Голосом (Алиса, Маруся, Siri…)'], ['auto', 'Автоматически: датчики, расписание']] },
@@ -139,13 +145,13 @@
   }
   function qTake() { const list = qs(), q = list[qi]; if (!q) return; const sel = [...$('#ctQb').querySelectorAll('input:checked')].map(i => i.value); if (q.multi) { if (sel.length) ans[q.id] = sel; else delete ans[q.id]; } else if (sel.length) ans[q.id] = sel[0]; }
   function qFinish() {
-    qClose(); const d = decide(); rec = d.p; recWhy = d.why; cur = rec;
+    qClose(); dl = null; const d = decide(); rec = d.p; recWhy = d.why; cur = rec;
     $('#ctRec').innerHTML = `Рекомендуется: <b>${esc(PNAME[rec])}</b>`;
     if (sources.length || MTUI.kp.get().rows.length) $('#ctGo').click();
   }
   /** Параметры движка для протокола (без старых полей «стадия», «сцены» и т. п. — они выводятся из ответов). */
   function params(proto) {
-    const how = proto === 'PUSH' ? ['wall'] : ans.how || [], controls = how.length ? [...new Set(how.map(x => x === 'auto' ? 'phone' : x))]
+    const how = proto === 'PUSH' ? ['wall'] : ans.how || [], controls = proto === 'DALI' ? dlControls() : how.length ? [...new Set(how.map(x => x === 'auto' ? 'phone' : x))]
       : proto === 'TRIAC' || proto === 'PUSH' ? ['wall'] : proto === 'RF' ? ['remote', 'wall'] : ['wall', 'phone'];
     const sc = ans.scenes === 'no' ? 'unknown' : '1-4';
     return { object: ans.scale === 'room' ? 'room' : ans.scale === 'house' ? 'house' : 'apartment', stage: ans.wires === 'no' && proto !== 'PUSH' ? 'finished' : 'before', bus: ans.wires === 'no' && proto !== 'PUSH' ? 'no' : 'approved',
@@ -167,7 +173,7 @@
     return [...sys.values()];
   }
   $('#ctFromKp').onclick = () => { const rows = allRows(); fromRows(rows); tracks = trackSummary(rows); drawSrc(); const nc = sources.filter(s => s.kind === 'comp').length; $('#ctMsg').textContent = `Источников света: ${sources.length - nc} в ${rooms.length} помещениях${nc ? `, комплектующих: ${nc} (без управления)` : ''}${window.PROJECT && PROJECT.data ? ` (рабочий вариант «${PROJECT.data.variant}»)` : ' (из КП)'}.`; };
-  $('#ctProto').onchange = () => { const v = $('#ctProto').value; if (!v) { qOpen(); return; } ans = {}; rec = v; recWhy = 'выбран вручную'; cur = v; $('#ctRec').innerHTML = ''; if (sources.length) $('#ctGo').click(); };
+  $('#ctProto').onchange = () => { const v = $('#ctProto').value; if (!v) { qOpen(); return; } ans = {}; dl = null; rec = v; recWhy = 'выбран вручную'; cur = v; $('#ctRec').innerHTML = ''; if (sources.length) $('#ctGo').click(); };
   $('#ctAsk').onclick = () => { $('#ctProto').value = ''; qOpen(); };
   $('#ctQx').onclick = qClose; $('#ctQ').onclick = e => { if (e.target.id === 'ctQ') qClose(); };
   $('#ctQnext').onclick = () => { qTake(); qi++; qDraw(); };
@@ -196,6 +202,7 @@
     const stat = Object.fromEntries(PROTOS.map(([k]) => { try { const x = k === cur ? r : E.check(params(k), k === 'PUSH' ? 'DALI' : k); return [k, x.blocks.map(b => b.reason)]; } catch (e) { return [k, []]; } }));
     let h = '<div class="card"><h3>Протокол</h3><div class="row" style="flex-wrap:wrap;gap:8px">' + PROTOS.map(([k, t]) => `<button class="b ${k === cur ? '' : 'ghost'}" data-pr="${k}" title="${esc(stat[k].join(' '))}" style="${stat[k].length && k !== cur ? 'opacity:.55' : ''}">${esc(t)}${k === rec ? ' · <b>рекомендуется</b>' : ''}</button>`).join('') + '</div>';
     if (rec && recWhy && cur === rec && recWhy !== 'выбран вручную') h += `<div class="mute" style="margin-top:6px">${esc(PNAME[rec])}: ${esc(recWhy)}</div>`;
+    if (cur === 'DALI') { const d = dl || dlInit(); h += `<div class="row" style="margin-top:10px;gap:16px;flex-wrap:wrap;align-items:center"><b>Управление DALI:</b>${[['wall', 'Панели DALI'], ['phone', 'Управление со смартфона'], ['voice', 'Управление голосом']].map(([k, t]) => `<label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-dl="${k}" ${d[k] ? 'checked' : ''} style="width:auto">${t}</label>`).join('')}</div><div class="mute" style="margin-top:4px">→ ${esc(dlText())}</div>`; }
     const fixed = r.zones.filter(z => z.status === 'fixed'), dec = r.zones.filter(z => z.status === 'decide');
     const msgs = [...r.blocks.map(b => '⛔ ' + b.reason), ...r.warnings.map(w => '⚠ ' + w.text + (w.hint ? ' — ' + w.hint : '')), ...r.infos.map(i => i.text + (i.hint ? ' — ' + i.hint : '')), ...r.pendings.map(x => 'Уточнить: ' + x.text)];
     if (fixed.length) msgs.push('Не управляются по ' + PNAME[cur] + ', поэтому отдельно: ' + fixed.map(z => z.name + ' — ' + (PNAME[z.method] || E.TITLES[z.method] || z.method)).join('; '));
@@ -225,6 +232,7 @@
     h += t + `<div class="row" style="margin-top:10px"><button class="b" id="ctToKp">Оборудование управления → в КП</button><span class="mute">Позиции «по месту» и «уточнить» в КП не добавляются.</span></div></div>`;
     $('#ctOut').innerHTML = h;
     $('#ctOut').querySelectorAll('[data-pr]').forEach(d => d.onclick = () => { cur = d.dataset.pr; zv = {}; render(); });
+    $('#ctOut').querySelectorAll('[data-dl]').forEach(x => x.onchange = () => { (dl || dlInit())[x.dataset.dl] = x.checked; render(); });
     $('#ctOut').querySelectorAll('[data-zv]').forEach(sel => sel.onchange = () => { zv[sel.dataset.zv] = +sel.value; render(); });
     $('#ctToKp').onclick = e => { const all = eqRows.filter(r => MT.get(r.a)), repl = all.filter(r => r.replace); let rows = all.filter(r => !r.replace);
       // Блоки питания 24 В. Управляемый блок (DALI / TRIAC) ставится ВМЕСТО обычного блока из КП; диммер / контроллер — вместе с блоком из КП.
