@@ -5,7 +5,7 @@
   'use strict';
   const { $, esc } = MTUI;
   const el = document.querySelector('section[data-p="eui"]'); if (!el) return;
-  let V = null, rows = [], out = [], framesBy = {};
+  let V = null, rows = [], out = [], framesBy = {}, frRoom = {};   // frRoom[помещение] = { k: тип рамки, c: цвет } — своя рамка помещения
   // тип из проекта → изделие Voltum
   function mapType(t) {
     const s = t.toLowerCase().replace(/ё/g, 'е'), two = /2[\s-]*кл|двух/.test(s), three = /3[\s-]*кл|трех/.test(s), led = /подсвет|индикац/.test(s);
@@ -109,20 +109,37 @@
       <label>Рамки на несколько постов<select id="vBlk"><option value="0">каждое изделие в своей рамке</option><option value="2">группировать по 2 поста</option><option value="3">по 3 поста</option><option value="4">по 4 поста</option></select></label>
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)"><input type="checkbox" id="vLed" style="width:auto">выключатели с подсветкой</label>
     </div>
+    <div id="vRoomFr" style="margin-top:10px"></div>
     <div class="row" style="margin-top:10px"><button class="b" id="vGo">Подобрать</button></div>
   </div>
   <div id="vOut"></div>`;
   const COLN = c => (V && V.colors[c]) || c;
+  const frTypes = ser => ser === 'MET' ? ['metal', 'plastic', 'glass'] : ser === 'M25' ? ['m25'] : ser === 'S80' ? ['s80'] : ['plastic', 'glass', 'metal'];
+  /** Рамки по помещениям: тип и цвет для каждого помещения; «как выше» — общие настройки. */
+  function drawRoomFrames() {
+    const el = $('#vRoomFr'); if (!el || !V) return;
+    const rs = [...new Set(rows.filter(r => r.id && r.qty > 0).map(r => r.room))];
+    if (!rs.length) { el.innerHTML = ''; return; }
+    const ts = frTypes($('#vSer').value), dk = $('#vFr').value, dc = $('#vFrCol').value;
+    Object.keys(frRoom).forEach(r => { if (frRoom[r].k && !ts.includes(frRoom[r].k)) delete frRoom[r]; });   // тип недоступен в новой серии — снова общий
+    el.innerHTML = `<b>Рамки по помещениям</b> <span class="mute">(по умолчанию — как выше: ${esc(V.frames[dk].n)}, ${esc(COLN(dc))})</span>
+      <table class="t"><tr><th>Помещение</th><th>Рамки</th><th>Цвет рамок</th></tr>` + rs.map(r => { const o = frRoom[r] || {}, k = o.k || dk, cols = V.frames[k].avail['1'];
+        return `<tr><td>${esc(r)}</td><td><select data-rfk="${esc(r)}"><option value="">как выше</option>${ts.map(t => `<option value="${t}"${o.k === t ? ' selected' : ''}>${esc(V.frames[t].n)}</option>`).join('')}</select></td>
+          <td><select data-rfc="${esc(r)}"><option value="">${o.k ? '— первый доступный —' : 'как выше'}</option>${cols.map(c => `<option value="${c}"${o.c === c ? ' selected' : ''}>${c} · ${esc(COLN(c))}</option>`).join('')}</select></td></tr>`; }).join('') + '</table>';
+    el.querySelectorAll('[data-rfk]').forEach(x => x.onchange = () => { const r = x.dataset.rfk; if (x.value) { const cols = V.frames[x.value].avail['1'], c = (frRoom[r] || {}).c; frRoom[r] = { k: x.value, c: cols.includes(c) ? c : (cols.includes(dc) ? dc : cols[0]) }; } else if (frRoom[r] && frRoom[r].c) frRoom[r] = { c: frRoom[r].c }; else delete frRoom[r]; drawRoomFrames(); });
+    el.querySelectorAll('[data-rfc]').forEach(x => x.onchange = () => { const r = x.dataset.rfc; frRoom[r] = Object.assign({}, frRoom[r], { c: x.value || undefined }); if (!frRoom[r].k && !frRoom[r].c) delete frRoom[r]; });
+  }
   function fillSelects() {
     const ser = $('#vSer').value, cols = ser === 'MET' ? V.MET : ser === 'M25' ? ['02', '03', '08'] : ser === 'S80' ? ['02'] : V.S70;
     const keep = $('#vCol').value; $('#vCol').innerHTML = cols.map(c => `<option value="${c}">${c} · ${esc(COLN(c))}</option>`).join(''); if (cols.includes(keep)) $('#vCol').value = keep;
-    const fr = ser === 'MET' ? ['metal', 'plastic', 'glass'] : ser === 'M25' ? ['m25'] : ser === 'S80' ? ['s80'] : ['plastic', 'glass', 'metal'];
+    const fr = frTypes(ser);
     const kf = $('#vFr').value; $('#vFr').innerHTML = fr.map(k => `<option value="${k}">${esc(V.frames[k].n)}</option>`).join(''); if (fr.includes(kf)) $('#vFr').value = kf;
     fillFrameCol();
   }
   function fillFrameCol() {
     const f = V.frames[$('#vFr').value], cols = f.avail['1'], c = $('#vCol').value;
     $('#vFrCol').innerHTML = cols.map(x => `<option value="${x}">${x} · ${esc(COLN(x))}</option>`).join(''); if (cols.includes(c)) $('#vFrCol').value = c;
+    drawRoomFrames();
   }
   function drawRows() {
     if (!rows.length) { $('#vTab').innerHTML = '<tr><td class="mute">Загрузите страницу проекта или вставьте текст.</td></tr>'; return; }
@@ -137,8 +154,9 @@
     const rl = [...new Set([...rows.map(r => r.room), ...(window.PROJECT && PROJECT.data ? PROJECT.data.rooms.map(r => r.name) : [])])];
     $('#vTab').innerHTML = h + `<datalist id="vRoomList">${rl.map(r => `<option value="${esc(r)}">`).join('')}</datalist>`;
     $('#vTab').querySelectorAll('select[data-f="id"]').forEach(s => { s.value = rows[+s.dataset.i].id || ''; });
-    $('#vTab').querySelectorAll('[data-f]').forEach(inp => inp.onchange = () => { const r = rows[+inp.dataset.i], f = inp.dataset.f; r[f] = f === 'qty' ? +inp.value || 0 : inp.value; if (f === 'id') r.why = ''; });
+    $('#vTab').querySelectorAll('[data-f]').forEach(inp => inp.onchange = () => { const r = rows[+inp.dataset.i], f = inp.dataset.f; r[f] = f === 'qty' ? +inp.value || 0 : inp.value; if (f === 'id') r.why = ''; drawRoomFrames(); });
     $('#vTab').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { rows.splice(+b.dataset.del, 1); drawRows(); });
+    drawRoomFrames();
     $('#vTab').querySelectorAll('[data-split]').forEach(b => b.onclick = () => { const r = rows[+b.dataset.split], h2 = Math.floor(r.qty / 2); if (r.qty < 2) return; r.qty -= h2; rows.splice(+b.dataset.split + 1, 0, Object.assign({}, r, { qty: h2, room: 'Помещение' })); drawRows(); });
   }
   /** Строки из чертежа. opt.floor — префикс этажа («1 этаж. »): строки этого этажа заменяются, строки других этажей остаются (этажи — в один КП). */
@@ -193,7 +211,7 @@
   const price = a => { const x = window.MT && MT.get && MT.get(a); return x && x.p > 0 ? x.p : (V && V.prices && V.prices[a]) || null; };
   const soonOf = a => V && V.status && V.status[a];
   function build() {
-    const ser = $('#vSer').value, col = $('#vCol').value, frK = $('#vFr').value, frCol = $('#vFrCol').value, asm = $('#vAsm').value === 'asm', blk = +$('#vBlk').value, ledOn = $('#vLed').checked;
+    const ser = $('#vSer').value, col = $('#vCol').value, frK = $('#vFr').value, frColG = $('#vFrCol').value, frCol = frColG, asm = $('#vAsm').value === 'asm', blk = +$('#vBlk').value, ledOn = $('#vLed').checked;
     const byId = Object.fromEntries(V.items.map(i => [i.id, i])), res = [], warn = [], rooms = new Map();
     const add = (room, a, n, qty, note) => { const k = room + '|' + a, ex = res.find(r => r.k === k); if (ex) ex.qty += qty; else res.push({ k, room, a, n, qty, note }); };
     for (const r of rows) {
@@ -220,9 +238,11 @@
       if (asm && ser === 'S70' && it.cA.includes(c)) add(r.room, it.asm + c, `${it.n} (механизм + накладка), ${COLN(c)}`, r.qty, 'в сборе');
       else { add(r.room, it.mech, `Механизм: ${it.n}`, r.qty, 'механизм'); add(r.room, useCov + c, `Накладка/клавиша: ${it.n}, ${COLN(c)}`, r.qty, 'накладка'); if (it.led && !(asm && ser === 'S70' && it.cA.includes(c))) add(r.room, it.led, `Модуль подсветки (${it.n})`, r.qty, 'подсветка'); }
     }
-    // рамки
-    const F = V.frames[frK];
+    // рамки: у помещения своя (тип и цвет), иначе общая
     for (const [room, posts] of rooms) {
+      const o = frRoom[room] || {}, F = V.frames[o.k && frTypes(ser).includes(o.k) ? o.k : frK], cols1 = F.avail['1'];
+      const frCol = o.c && cols1.includes(o.c) ? o.c : cols1.includes(frColG) ? frColG : cols1[0];
+      if (o.c && !cols1.includes(o.c)) warn.push(`${room}: цвета «${COLN(o.c)}» у рамок «${F.n}» нет — взят «${COLN(frCol)}»`);
       const fb = framesBy[room];
       if (fb && [1, 2, 3, 4, 5].some(k => fb[k] > 0)) {   // рамки по чертежу
         const used = [1, 2, 3, 4, 5].reduce((t, k) => t + k * (fb[k] || 0), 0);
