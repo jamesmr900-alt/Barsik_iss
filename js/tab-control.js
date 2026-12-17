@@ -62,12 +62,13 @@
   }
   /* ---------- Вопросы для «не знаю протокол» ---------- */
   let ans = {}, rec = null, recWhy = '', cur = null;
-  /** DALI: чем управляют — панели DALI / смартфон / голос (галочки). По умолчанию — из анкеты, без анкеты — только панели. */
+  /** Чем управляют (галочки): DALI — панели / смартфон / голос; ZigBee — панели (хаб и приложение есть всегда). По умолчанию ничего не отмечено — только то, что человек выбрал сам (в анкете или галочкой). */
   let dl = null;
-  const dlInit = () => { const h = ans.how || []; dl = { wall: !h.length || h.includes('wall') || h.includes('remote'), phone: h.includes('phone') || h.includes('auto'), voice: h.includes('voice') }; if (!dl.wall && !dl.phone && !dl.voice) dl.wall = true; return dl; };
-  const dlControls = () => { const d = dl || dlInit(), c = ['wall', 'phone', 'voice'].filter(k => d[k]); return c.length ? c : ['wall']; };
-  /** Что даёт выбор: только панели → 721008; только смартфон → 721010; голос или панели + смартфон → 721008 + 721005 на каждое помещение (+ блок 24 В). */
-  const dlText = () => { const d = dl || dlInit(); return d.voice || (d.wall && d.phone) ? '721008 + конвертер 721005 на каждое помещение (с блоком 24 В 821027)' : d.phone ? 'SMART 721010 (+ блок 821015) — только приложение' : '721008 — только настенные панели'; };
+  const dlInit = () => { const h = ans.how || []; dl = { wall: h.includes('wall'), phone: h.includes('phone') || h.includes('auto'), voice: h.includes('voice') }; return dl; };
+  const dlControls = () => { const d = dl || dlInit(); return ['wall', 'phone', 'voice'].filter(k => d[k]); };
+  /** Что даёт выбор: ничего → только исполнительные устройства; только панели → 721008; только смартфон → 721010; голос или панели + смартфон → 721008 + 721005 на каждое помещение (+ блок 24 В). */
+  const dlText = () => { const d = dl || dlInit(); return !d.wall && !d.phone && !d.voice ? 'только исполнительные устройства — мастер-контроллер и панели не подбираются' : d.voice || (d.wall && d.phone) ? '721008 + конвертер 721005 на каждое помещение (с блоком 24 В 821027)' : d.phone ? 'SMART 721010 (+ блок 821015) — только приложение' : '721008 + настенные панели DALI'; };
+  const zgText = () => (dl || dlInit()).wall ? 'хаб + настенные панели ZigBee DRC035 + исполнительные устройства' : 'хаб + исполнительные устройства (управление из приложения); панели — по галочке';
   const Q = [
     { id: 'how', multi: true, q: 'Как вы хотите включать и регулировать свет каждый день?', hint: 'Можно выбрать несколько.',
       o: [['wall', 'Выключатель или поворотный диммер на стене'], ['remote', 'Пульт'], ['phone', 'Смартфон'], ['voice', 'Голосом (Алиса, Маруся, Siri…)'], ['auto', 'Автоматически: датчики, расписание']] },
@@ -151,7 +152,7 @@
   }
   /** Параметры движка для протокола (без старых полей «стадия», «сцены» и т. п. — они выводятся из ответов). */
   function params(proto) {
-    const how = proto === 'PUSH' ? ['wall'] : ans.how || [], controls = proto === 'DALI' ? dlControls() : how.length ? [...new Set(how.map(x => x === 'auto' ? 'phone' : x))]
+    const how = proto === 'PUSH' ? ['wall'] : ans.how || [], controls = proto === 'DALI' ? dlControls() : proto === 'ZIGBEE' ? ['phone', ...(dlControls().filter(k => k !== 'phone'))] : how.length ? [...new Set(how.map(x => x === 'auto' ? 'phone' : x))]
       : proto === 'TRIAC' || proto === 'PUSH' ? ['wall'] : proto === 'RF' ? ['remote', 'wall'] : ['wall', 'phone'];
     const sc = ans.scenes === 'no' ? 'unknown' : '1-4';
     return { object: ans.scale === 'room' ? 'room' : ans.scale === 'house' ? 'house' : 'apartment', stage: ans.wires === 'no' && proto !== 'PUSH' ? 'finished' : 'before', bus: ans.wires === 'no' && proto !== 'PUSH' ? 'no' : 'approved',
@@ -202,7 +203,8 @@
     const stat = Object.fromEntries(PROTOS.map(([k]) => { try { const x = k === cur ? r : E.check(params(k), k === 'PUSH' ? 'DALI' : k); return [k, x.blocks.map(b => b.reason)]; } catch (e) { return [k, []]; } }));
     let h = '<div class="card"><h3>Протокол</h3><div class="row" style="flex-wrap:wrap;gap:8px">' + PROTOS.map(([k, t]) => `<button class="b ${k === cur ? '' : 'ghost'}" data-pr="${k}" title="${esc(stat[k].join(' '))}" style="${stat[k].length && k !== cur ? 'opacity:.55' : ''}">${esc(t)}${k === rec ? ' · <b>рекомендуется</b>' : ''}</button>`).join('') + '</div>';
     if (rec && recWhy && cur === rec && recWhy !== 'выбран вручную') h += `<div class="mute" style="margin-top:6px">${esc(PNAME[rec])}: ${esc(recWhy)}</div>`;
-    if (cur === 'DALI') { const d = dl || dlInit(); h += `<div class="row" style="margin-top:10px;gap:16px;flex-wrap:wrap;align-items:center"><b>Управление DALI:</b>${[['wall', 'Панели DALI'], ['phone', 'Управление со смартфона'], ['voice', 'Управление голосом']].map(([k, t]) => `<label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-dl="${k}" ${d[k] ? 'checked' : ''} style="width:auto">${t}</label>`).join('')}</div><div class="mute" style="margin-top:4px">→ ${esc(dlText())}</div>`; }
+    if (cur === 'DALI' || cur === 'ZIGBEE') { const d = dl || dlInit(), opts = cur === 'DALI' ? [['wall', 'Панели DALI'], ['phone', 'Управление со смартфона'], ['voice', 'Управление голосом']] : [['wall', 'Панели ZigBee'], ['voice', 'Управление голосом']];
+      h += `<div class="row" style="margin-top:10px;gap:16px;flex-wrap:wrap;align-items:center"><b>Управление ${cur === 'DALI' ? 'DALI' : 'ZigBee'}:</b>${opts.map(([k, t]) => `<label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-dl="${k}" ${d[k] ? 'checked' : ''} style="width:auto">${t}</label>`).join('')}</div><div class="mute" style="margin-top:4px">→ ${esc(cur === 'DALI' ? dlText() : zgText())}</div>`; }
     const fixed = r.zones.filter(z => z.status === 'fixed'), dec = r.zones.filter(z => z.status === 'decide');
     const msgs = [...r.blocks.map(b => '⛔ ' + b.reason), ...r.warnings.map(w => '⚠ ' + w.text + (w.hint ? ' — ' + w.hint : '')), ...r.infos.map(i => i.text + (i.hint ? ' — ' + i.hint : '')), ...r.pendings.map(x => 'Уточнить: ' + x.text)];
     if (fixed.length) msgs.push('Не управляются по ' + PNAME[cur] + ', поэтому отдельно: ' + fixed.map(z => z.name + ' — ' + (PNAME[z.method] || E.TITLES[z.method] || z.method)).join('; '));
