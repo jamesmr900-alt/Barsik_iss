@@ -14,10 +14,10 @@ for f in ('data/ext-pool.json', 'data/ext-refs.json'):
     try:
         for r in json.load(open(f'{ROOT}/{f}')): names['ext:' + r['id']] = r
     except Exception: pass
-cat = {}
+cat = {}; grp = {}
 try:
     C = json.load(open(f'{ROOT}/data/catalog.json'))
-    for r in (C if isinstance(C, list) else C.get('items', [])): cat[r.get('a')] = r.get('n', '')
+    for r in (C if isinstance(C, list) else C.get('items', [])): cat[r.get('a')] = r.get('n', ''); grp[r.get('a')] = r.get('g', '')
 except Exception: pass
 P = ex.get('players', {})
 pname = lambda n: (P.get(n) or {}).get('name', '')
@@ -121,5 +121,26 @@ def links(sh, col, text=None):
             c.hyperlink = c.value; c.font = Font(color='1F5FBF', underline='single')
             if text: c.value = text
 links(ws, 4, 'открыть'); links(ws, 5, 'фото'); links(wb['Ответы'], 8, 'открыть')
+# артикулы Maytoni: у линеек Maytoni — страница товара на maytoni.ru, у Freya и других — фото из базы комплектатора; отдельная колонка «Фото …»
+import os
+PH = {f[:-5] for f in os.listdir(f'{ROOT}/data/ph') if f.endswith('.webp')} if os.path.isdir(f'{ROOT}/data/ph') else set()
+import re
+safe = lambda a: re.sub(r'[^A-Za-z0-9._-]', '_', str(a))   # как на сайте (js/analogs.js)
+photo = lambda a: f'https://barsikiss.vercel.app/data/ph/{safe(a)}.webp' if safe(a) in PH else ''
+page = lambda a: f'https://maytoni.ru/product/{a.lower()}/' if grp.get(a) in ('Technical', 'Decor', 'Outdoor', 'Ledstrip', 'Control') else photo(a)
+def art_links(sh, cols, photo_col_title):
+    nc = sh.max_column + 1; h = sh.cell(row=1, column=nc, value=photo_col_title); from copy import copy; h.font = copy(sh.cell(row=1, column=1).font); h.fill = copy(sh.cell(row=1, column=1).fill)
+    sh.column_dimensions[get_column_letter(nc)].width = 12
+    for row in sh.iter_rows(min_row=2):
+        for col in cols:
+            c = row[col - 1]; a = c.value
+            if isinstance(a, str) and a and a != '-':
+                u = page(a)
+                if u: c.hyperlink = u; c.font = Font(color='1F5FBF', underline='single')
+        a = row[cols[0] - 1].value
+        if isinstance(a, str) and photo(a):
+            f = sh.cell(row=row[0].row, column=nc, value='фото'); f.hyperlink = photo(a); f.font = Font(color='1F5FBF', underline='single')
+art_links(wb['Ответы'], [10, 13, 14, 15, 16], 'Фото выбора')
+art_links(ws, [7], 'Фото частого выбора')
 ws.freeze_panes = 'B2'; ws.auto_filter.ref = ws.dimensions
 wb.save(out); print('ok', out, 'действий', len(rows), 'игроков', len(st))
