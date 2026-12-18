@@ -1,7 +1,7 @@
 """Перенос базы знаний игры «Найди похожий» (турнир) в общую память аналогов артефакта.
 
 python3 tools/tournament/to_picks.py export.json [learn.json ...]
-  export.json — /api/game?op=export (лог турнира: образец, показанные 4 варианта, выбор);
+  export.json — /api/game?op=export («-» — без него) (лог турнира: образец, показанные 4 варианта, выбор);
   learn.json  — необязательно: сохранённая страница /api/learn (все выборы игры и чата, до 5000 последних).
 Результат дописывается в data/picks-import.json (события памяти в формате js/analogs.js, from:"site").
 Повторы отсекаются: тот же образец + тот же выбор в пределах 15 с. Отменённые ответы (undo) и
@@ -34,8 +34,8 @@ def main(exp, learns):
     cur = json.load(open(out_p)) if out_p.exists() else []
     stat = {'было': len(cur), 'турнир': 0, 'отменено': 0, 'быстро': 0, 'нет образца': 0, 'повтор': 0, 'learn': 0}
 
-    ev = []
-    E = json.load(open(exp))
+    ev = []; undone = []
+    E = json.load(open(exp)) if exp != '-' else {}
     for day, D in sorted(E.get('days', {}).items()):
         acts = sorted(D.get('log', []), key=lambda e: e['t'])
         keep = []
@@ -43,7 +43,9 @@ def main(exp, learns):
             if a.get('undo'):  # отменяет последнее действие этого игрока за день
                 for k in range(len(keep) - 1, -1, -1):
                     if keep[k]['nick'] == a['nick']:
-                        keep.pop(k); stat['отменено'] += 1; break
+                        u = keep.pop(k); stat['отменено'] += 1
+                        if 'choice' in u: undone.append((u['ref'], u['choice'], u['t']))
+                        break
                 continue
             keep.append(a)
         last = {}
@@ -68,9 +70,10 @@ def main(exp, learns):
     for lp in learns:  # выборы из /api/learn (игра вне турнира, чат на сайте)
         L = json.load(open(lp)); L = L.get('picks', L) if isinstance(L, dict) else L
         for p in L:
-            if p and p.get('shown'):
+            if p and p.get('shown') and not any(p.get('refArt') == r and (p.get('chosen') or '-') == c and abs(p.get('t', 0) - t) < 15000 for r, c, t in undone):
                 p = dict(p); p['from'] = 'site'; ev.append(p); stat['learn'] += 1
 
+    cur = [e for e in cur if not any(e.get('refArt') == r and (e.get('chosen') or '-') == c and abs(e.get('t', 0) - t) < 15000 for r, c, t in undone)]
     allv = cur + ev
     allv.sort(key=lambda e: e.get('t', 0))
     res, seen = [], {}
